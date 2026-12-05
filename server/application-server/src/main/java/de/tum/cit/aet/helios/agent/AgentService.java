@@ -15,6 +15,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,7 +48,12 @@ public class AgentService {
     agent.setName(name);
     agent.setEnrollmentTokenHash(tokenService.hash(enrollmentToken));
     agent.setEnvironments(environments);
-    agent = agentRepository.save(agent);
+    try {
+      agent = agentRepository.saveAndFlush(agent);
+    } catch (DataIntegrityViolationException e) {
+      // A concurrent request won the race for the name or an environment (UNIQUE constraints).
+      throw conflict();
+    }
     return new CreateAgentResponse(agent.getId(), agent.getName(), enrollmentToken);
   }
 
@@ -81,6 +87,11 @@ public class AgentService {
   public void setEnabled(Long id, boolean enabled) {
     Agent agent = findManageable(id);
     agent.setEnabled(enabled);
+    if (!enabled) {
+      // Disabling revokes the token for good: a re-enabled agent cannot reuse it. Rotation is
+      // disable + create a new agent.
+      agent.setTokenHash(null);
+    }
     agentRepository.save(agent);
   }
 
@@ -88,7 +99,16 @@ public class AgentService {
   public void assignEnvironments(Long id, Set<Long> environmentIds) {
     Agent agent = findManageable(id);
     agent.setEnvironments(resolveEnvironments(environmentIds, id));
-    agentRepository.saveAndFlush(agent);
+    try {
+      agentRepository.saveAndFlush(agent);
+    } catch (DataIntegrityViolationException e) {
+      throw conflict();
+    }
+  }
+
+  private static ResponseStatusException conflict() {
+    return new ResponseStatusException(
+        HttpStatus.CONFLICT, "The agent name or an environment is already in use.");
   }
 
   /**

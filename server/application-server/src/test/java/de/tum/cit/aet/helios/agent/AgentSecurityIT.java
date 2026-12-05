@@ -426,4 +426,21 @@ class AgentSecurityIT extends HeliosIntegrationTest {
         .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_A)))
         .andExpect(jsonPath("$[0].online").value(false));
   }
+
+  @Test
+  void reEnabledAgent_cannotReuseOldToken() throws Exception {
+    final String token = register(newEnrollmentToken());
+    Long id = agentRepository.findAll().getFirst().getId();
+    RepositoryContext.setRepositoryId(String.valueOf(REPO_A));
+    try {
+      agentService.setEnabled(id, false);
+      agentService.setEnabled(id, true);
+    } finally {
+      RepositoryContext.clear();
+    }
+    assertThat(agentRepository.findById(id).orElseThrow().getTokenHash()).isNull();
+    mockMvc
+        .perform(post("/api/agent/poll").header("Authorization", "Bearer " + token))
+        .andExpect(status().isUnauthorized());
+  }
 }
