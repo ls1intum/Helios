@@ -23,6 +23,7 @@ import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.user.User;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -35,7 +36,6 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 class DeploymentReviewActionServiceTest {
@@ -435,8 +435,7 @@ class DeploymentReviewActionServiceTest {
     assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
 
     // With the flag off the role is not needed.
-    DeploymentReviewActionService relaxed = f.service();
-    ReflectionTestUtils.setField(relaxed, "requireTum", false);
+    DeploymentReviewActionService relaxed = f.service(false);
     relaxed.approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER));
     assertEquals(HeliosDeployment.Status.QUEUED, f.heliosDeployment.getStatus());
   }
@@ -538,8 +537,16 @@ class DeploymentReviewActionServiceTest {
     }
 
     DeploymentReviewActionService service() {
+      return service(true);
+    }
+
+    DeploymentReviewActionService service(boolean requireTum) {
       return new DeploymentReviewActionService(
-          heliosDeploymentRepository, approvalRequestRepository, environmentService, gitHubService);
+          heliosDeploymentRepository,
+          approvalRequestRepository,
+          environmentService,
+          gitHubService,
+          new TumIdentityPolicy(requireTum, "tum"));
     }
 
     void agentWaiting() {

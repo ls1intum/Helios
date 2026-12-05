@@ -8,6 +8,7 @@ import de.tum.cit.aet.helios.github.GitHubReviewException;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.user.User;
 import java.io.IOException;
 import java.time.OffsetDateTime;
@@ -15,7 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -47,11 +47,8 @@ public class DeploymentReviewActionService {
   private final EnvironmentService environmentService;
   private final GitHubService gitHubService;
 
-  static final String TUM_AUTHORITY = "ROLE_TUM";
-
-  /** Agent deployments may only be reviewed by holders of {@code ROLE_TUM} when this is on. */
-  @Value("${helios.deployment.require-tum:true}")
-  private boolean requireTum = true;
+  /** Agent deployments may only be reviewed by holders of {@code ROLE_TUM} when required. */
+  private final TumIdentityPolicy tumIdentityPolicy;
 
   /**
    * The {@code noRollbackFor = ResponseStatusException.class} is load-bearing: when GitHub
@@ -232,7 +229,7 @@ public class DeploymentReviewActionService {
       List<DeploymentApprovalRequest> existing,
       User currentUser,
       boolean approve) {
-    if (requireTum && !hasAuthority(TUM_AUTHORITY)) {
+    if (tumIdentityPolicy.isRequired() && !hasAuthority(TumIdentityPolicy.TUM_AUTHORITY)) {
       throw new ResponseStatusException(
           HttpStatus.FORBIDDEN, "Only TUM members can review agent deployments.");
     }

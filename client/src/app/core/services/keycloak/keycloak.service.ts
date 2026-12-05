@@ -104,6 +104,14 @@ export class KeycloakService {
     return this.keycloak.login();
   }
 
+  /**
+   * Starts Keycloak's application-initiated account linking, which attaches the identity of the
+   * given identity provider to the current (existing) Keycloak user and returns to this page.
+   */
+  linkIdentityProvider(idpAlias: string) {
+    return this.keycloak.login({ action: `idp_link:${idpAlias}`, redirectUri: window.location.href });
+  }
+
   logout() {
     this.broadcastLogoutEvent();
     return this.keycloak.logout({ redirectUri: window.location.href });
@@ -142,6 +150,13 @@ export class KeycloakService {
 
     this.keycloak.onAuthRefreshError = () => {
       this.handleRefreshFailureOncePerAttempt();
+    };
+
+    // After linking an identity provider, refresh so the roles it grants reach the token.
+    this.keycloak.onActionUpdate = (status, action) => {
+      if (status === 'success' && action?.startsWith('idp_link')) {
+        this.keycloak.updateToken(-1).catch(() => this.handleRefreshFailureOncePerAttempt());
+      }
     };
 
     this.keycloak.onAuthLogout = () => {

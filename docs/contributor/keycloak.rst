@@ -214,6 +214,83 @@ Uncomment the volume in the ``docker-compose.yml`` file and mount the ``realm.js
 
 
 
+TUM Identity (Agent Environments)
+---------------------------------
+
+Deploying to an environment whose deployment method is ``AGENT`` (and cancelling or approving
+deployments there) requires a **linked TUM identity**, so a GitHub credential alone cannot deploy.
+Users still log in with GitHub. They link a TUM account once through Keycloak's
+application-initiated account linking (``kc_action=idp_link:<alias>``); the client offers a
+*Link TUM account* button next to *Deploy* for this.
+
+How it fits together:
+
+- The realm has an OpenID Connect identity provider with alias ``tum``. It is **link only** and
+  hidden on the login page, so nobody can log in, or create a Helios user, through it.
+- A *Hardcoded Role* mapper (sync mode ``FORCE``) on that provider grants the realm role ``tum``
+  when a TUM account is linked. The role is stored on the user and appears in
+  ``realm_access.roles`` of every token issued afterwards.
+- The application server maps the realm role ``tum`` to the authority ``ROLE_TUM``
+  (``GitHubJwtAuthenticationConverter``) and requires it, in addition to the repository role, for
+  agent environments. ``GET /api/user-permissions/tum`` tells the client whether the identity is
+  required and linked, and which identity provider alias to link.
+- After a successful link the client refreshes the token so the new role is used right away.
+
+Application server properties:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Property
+     - Default
+     - Meaning
+   * - ``helios.deployment.require-tum``
+     - ``true``
+     - Require ``ROLE_TUM`` for agent environments. Set to ``false`` only during a pilot.
+   * - ``helios.deployment.tum-idp-alias``
+     - ``tum``
+     - Alias of the TUM identity provider in Keycloak, used by the client for linking.
+
+The example realm (``helios-example-realm.json``) contains the ``tum`` realm role, the identity
+provider and the mapper. Its issuer, endpoints, client ID and client secret are placeholders
+(``CHANGE_ME``); the real values are configured in the deployed Keycloak only and are never
+committed.
+
+.. note::
+
+   Unlinking the TUM account does **not** remove the ``tum`` realm role (Keycloak mappers only
+   add it). To revoke deploy access to agent environments, remove the ``tum`` role from the user
+   under ``Users`` -> user -> ``Role mapping`` as well.
+
+Trying it locally without a TUM account
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A second realm in the local Keycloak can stand in for TUM:
+
+#. Create a realm ``fake-tum`` with a user (set a non-temporary password, an email and first and
+   last name so no profile update is required).
+#. In ``fake-tum`` create a confidential client ``helios-broker`` with standard flow enabled and
+   the valid redirect URI ``http://localhost:8081/realms/helios-example/broker/tum/endpoint``
+   (adjust host and port to your Keycloak). Note its client secret.
+#. In ``helios-example`` open ``Identity Providers`` -> ``tum`` and replace the placeholders:
+   issuer ``http://localhost:8081/realms/fake-tum``, authorization URL
+   ``.../realms/fake-tum/protocol/openid-connect/auth``, token URL
+   ``.../realms/fake-tum/protocol/openid-connect/token``, JWKS URL
+   ``.../realms/fake-tum/protocol/openid-connect/certs``, client ID ``helios-broker`` and its
+   secret. Keycloak calls the token URL itself, so the host must resolve to Keycloak both from
+   your browser and from inside the container (``localhost`` works when the container listens on
+   the same port it publishes).
+#. Log in to Helios with GitHub, open an agent environment and click *Link TUM account*. Confirm
+   the linking prompt in Keycloak and log in as the ``fake-tum`` user.
+
+Check the result:
+
+- ``Users`` in ``helios-example`` still lists **one** user for you (the link attached to the
+  existing user); its ``Identity provider links`` tab shows ``tum``.
+- ``Role mapping`` of that user contains ``tum``, and the Deploy button of agent environments is
+  enabled again. ``GET /api/user-permissions/tum`` returns ``"linked": true``.
+
+
 Custom Keycloak Image (Helios Theme)
 ------------------------------------
 

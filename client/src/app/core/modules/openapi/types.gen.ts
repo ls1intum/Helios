@@ -98,6 +98,8 @@ export type EnvironmentDto = {
   lockReservationThreshold?: number;
   lockWillExpireAt?: string;
   lockReservationWillExpireAt?: string;
+  deploymentMethod?: 'GITHUB' | 'AGENT';
+  agentOnline?: boolean;
 };
 
 export type EnvironmentStatusDto = {
@@ -147,6 +149,14 @@ export type WorkflowDto = {
   label: 'NONE' | 'TEST';
   createdAt?: string;
   updatedAt?: string;
+};
+
+export type AssignEnvironmentsRequest = {
+  environmentIds?: Array<number>;
+};
+
+export type SetEnabledRequest = {
+  enabled?: boolean;
 };
 
 export type UserSettingsDto = {
@@ -203,7 +213,47 @@ export type DeployRequest = {
 };
 
 export type CancelDeploymentRequest = {
-  workflowRunId: number;
+  workflowRunId?: number;
+  heliosDeploymentId?: number;
+};
+
+export type CreateAgentRequest = {
+  name: string;
+  environmentIds?: Array<number>;
+};
+
+export type CreateAgentResponse = {
+  id?: number;
+  name?: string;
+  enrollmentToken?: string;
+};
+
+export type RegisterRequest = {
+  enrollmentToken?: string;
+};
+
+export type RegisterResult = {
+  agentToken?: string;
+  agentName?: string;
+};
+
+export type JobDto = {
+  jobId?: number;
+  environmentName?: string;
+  commitSha?: string;
+  requestedBy?: string;
+};
+
+export type JobStatusRequest = {
+  status?: 'WAITING' | 'QUEUED' | 'IN_PROGRESS' | 'DEPLOYMENT_SUCCESS' | 'FAILED' | 'IO_ERROR' | 'CANCELLED' | 'UNKNOWN';
+};
+
+export type CancelFlagResponse = {
+  cancelRequested?: boolean;
+};
+
+export type JobLogRequest = {
+  lines?: Array<string>;
 };
 
 export type PaginatedWorkflowRunsResponse = {
@@ -248,6 +298,12 @@ export type WorkflowRunDto = {
 export type GitHubRepositoryRoleDto = {
   permission?: 'ADMIN' | 'WRITE' | 'READ' | 'NONE';
   roleName?: string;
+};
+
+export type TumIdentityStatusDto = {
+  required: boolean;
+  linked: boolean;
+  idpAlias: string;
 };
 
 export type LabelInfoDto = {
@@ -501,6 +557,11 @@ export type PendingApprovalDto = {
   requestedAt?: string;
 };
 
+export type DeploymentLogResponse = {
+  lines?: Array<string>;
+  truncated?: boolean;
+};
+
 export type CommitInfoDto = {
   sha: string;
   author?: UserInfoDto;
@@ -532,6 +593,15 @@ export type BranchDetailsDto = {
   updatedAt?: string;
   updatedBy?: UserInfoDto;
   repository?: RepositoryInfoDto;
+};
+
+export type AgentDto = {
+  id?: number;
+  name?: string;
+  enabled?: boolean;
+  lastSeenAt?: string;
+  online?: boolean;
+  environmentIds?: Array<number>;
 };
 
 export type UpdateWorkflowLabelData = {
@@ -739,6 +809,38 @@ export type ExtendEnvironmentLockResponses = {
 };
 
 export type ExtendEnvironmentLockResponse = ExtendEnvironmentLockResponses[keyof ExtendEnvironmentLockResponses];
+
+export type AssignEnvironmentsData = {
+  body: AssignEnvironmentsRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agents/{id}/environments';
+};
+
+export type AssignEnvironmentsResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
+
+export type SetEnabledData = {
+  body: SetEnabledRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agents/{id}/enabled';
+};
+
+export type SetEnabledResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
 
 export type ReRunWorkflowData = {
   body?: never;
@@ -1057,6 +1159,106 @@ export type SetBranchPinnedByRepositoryIdAndNameAndUserIdResponses = {
   200: unknown;
 };
 
+export type ListData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/agents';
+};
+
+export type ListResponses = {
+  /**
+   * OK
+   */
+  200: Array<AgentDto>;
+};
+
+export type ListResponse = ListResponses[keyof ListResponses];
+
+export type CreateData = {
+  body: CreateAgentRequest;
+  path?: never;
+  query?: never;
+  url: '/api/agents';
+};
+
+export type CreateResponses = {
+  /**
+   * OK
+   */
+  200: CreateAgentResponse;
+};
+
+export type CreateResponse = CreateResponses[keyof CreateResponses];
+
+export type RegisterData = {
+  body: RegisterRequest;
+  path?: never;
+  query?: never;
+  url: '/api/agent/register';
+};
+
+export type RegisterResponses = {
+  /**
+   * OK
+   */
+  200: RegisterResult;
+};
+
+export type RegisterResponse = RegisterResponses[keyof RegisterResponses];
+
+export type PollData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/agent/poll';
+};
+
+export type PollResponses = {
+  /**
+   * OK
+   */
+  200: JobDto;
+};
+
+export type PollResponse = PollResponses[keyof PollResponses];
+
+export type StatusData = {
+  body: JobStatusRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agent/jobs/{id}/status';
+};
+
+export type StatusResponses = {
+  /**
+   * OK
+   */
+  200: CancelFlagResponse;
+};
+
+export type StatusResponse = StatusResponses[keyof StatusResponses];
+
+export type LogData = {
+  body: JobLogRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agent/jobs/{id}/log';
+};
+
+export type LogResponses = {
+  /**
+   * OK
+   */
+  200: CancelFlagResponse;
+};
+
+export type LogResponse = LogResponses[keyof LogResponses];
+
 export type HealthCheckData = {
   body?: never;
   path?: never;
@@ -1236,6 +1438,22 @@ export type GetUserPermissionsResponses = {
 };
 
 export type GetUserPermissionsResponse = GetUserPermissionsResponses[keyof GetUserPermissionsResponses];
+
+export type GetTumIdentityStatusData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/user-permissions/tum';
+};
+
+export type GetTumIdentityStatusResponses = {
+  /**
+   * OK
+   */
+  200: TumIdentityStatusDto;
+};
+
+export type GetTumIdentityStatusResponse = GetTumIdentityStatusResponses[keyof GetTumIdentityStatusResponses];
 
 export type GetGroupsWithWorkflowsData = {
   body?: never;
@@ -1657,6 +1875,24 @@ export type MyPendingApprovalsResponses = {
 };
 
 export type MyPendingApprovalsResponse = MyPendingApprovalsResponses[keyof MyPendingApprovalsResponses];
+
+export type GetAgentDeploymentLogData = {
+  body?: never;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/deployments/helios/{id}/log';
+};
+
+export type GetAgentDeploymentLogResponses = {
+  /**
+   * OK
+   */
+  200: DeploymentLogResponse;
+};
+
+export type GetAgentDeploymentLogResponse = GetAgentDeploymentLogResponses[keyof GetAgentDeploymentLogResponses];
 
 export type GetDeploymentsByEnvironmentIdData = {
   body?: never;

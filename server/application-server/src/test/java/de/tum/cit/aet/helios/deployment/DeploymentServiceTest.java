@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -34,6 +35,7 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
 import de.tum.cit.aet.helios.workflow.Workflow;
 import de.tum.cit.aet.helios.workflow.WorkflowRun;
@@ -78,6 +80,7 @@ public class DeploymentServiceTest {
   @Mock private DeploymentApprovalRequestRepository approvalRequestRepository;
   @Mock private de.tum.cit.aet.helios.user.UserRepository userRepository;
   @Mock private DeploymentLogChunkRepository logChunkRepository;
+  @Mock private TumIdentityPolicy tumIdentityPolicy;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -214,6 +217,7 @@ public class DeploymentServiceTest {
     when(authService.hasRole(anyString())).thenReturn(false);
     when(environmentService.getEnvironmentTypeById(1L))
         .thenReturn(Optional.of(Environment.Type.PRODUCTION));
+    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
 
     Exception exception =
         assertThrows(
@@ -499,7 +503,7 @@ public class DeploymentServiceTest {
     when(authService.hasRole("ROLE_ADMIN")).thenReturn(true);
 
     for (Environment.Type type : Environment.Type.values()) {
-      assertTrue(deploymentService.canDeployToEnvironment(type));
+      assertTrue(deploymentService.canDeployToEnvironment(type, GITHUB));
     }
   }
 
@@ -508,9 +512,9 @@ public class DeploymentServiceTest {
     when(authService.hasRole(anyString())).thenReturn(false);
     when(authService.hasRole("ROLE_WRITE")).thenReturn(true);
 
-    assertFalse(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION));
-    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.STAGING));
-    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.TEST));
+    assertFalse(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION, GITHUB));
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.STAGING, GITHUB));
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.TEST, GITHUB));
   }
 
   @Test
@@ -518,9 +522,9 @@ public class DeploymentServiceTest {
     when(authService.hasRole(anyString())).thenReturn(false);
     when(authService.hasRole("ROLE_MAINTAINER")).thenReturn(true);
 
-    assertFalse(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION));
-    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.STAGING));
-    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.TEST));
+    assertFalse(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION, GITHUB));
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.STAGING, GITHUB));
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.TEST, GITHUB));
   }
 
   @Test
@@ -528,8 +532,86 @@ public class DeploymentServiceTest {
     when(authService.hasRole(anyString())).thenReturn(false);
 
     for (Environment.Type type : Environment.Type.values()) {
-      assertFalse(deploymentService.canDeployToEnvironment(type));
+      assertFalse(deploymentService.canDeployToEnvironment(type, GITHUB));
     }
+  }
+
+  private static final Environment.DeploymentMethod GITHUB = Environment.DeploymentMethod.GITHUB;
+  private static final Environment.DeploymentMethod AGENT = Environment.DeploymentMethod.AGENT;
+
+  @Test
+  public void canDeploy_agentEnv_requiresTum() {
+    when(tumIdentityPolicy.isRequired()).thenReturn(true);
+    when(authService.hasRole(anyString())).thenReturn(false);
+    when(authService.hasRole("ROLE_ADMIN")).thenReturn(true);
+
+    for (Environment.Type type : Environment.Type.values()) {
+      assertFalse(deploymentService.canDeployToEnvironment(type, AGENT));
+    }
+
+    when(authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)).thenReturn(true);
+    for (Environment.Type type : Environment.Type.values()) {
+      assertTrue(deploymentService.canDeployToEnvironment(type, AGENT));
+    }
+  }
+
+  @Test
+  public void canDeploy_agentEnv_tumAloneIsNotEnough() {
+    when(tumIdentityPolicy.isRequired()).thenReturn(true);
+    when(authService.hasRole(anyString())).thenReturn(false);
+    when(authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)).thenReturn(true);
+    when(authService.hasRole("ROLE_WRITE")).thenReturn(true);
+
+    assertFalse(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION, AGENT));
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.TEST, AGENT));
+  }
+
+  @Test
+  public void canDeploy_agentEnv_flagOff_doesNotRequireTum() {
+    when(tumIdentityPolicy.isRequired()).thenReturn(false);
+    when(authService.hasRole(anyString())).thenReturn(false);
+    when(authService.hasRole("ROLE_ADMIN")).thenReturn(true);
+
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION, AGENT));
+  }
+
+  @Test
+  public void canDeploy_githubEnv_ignoresTum() {
+    lenient().when(tumIdentityPolicy.isRequired()).thenReturn(true);
+    when(authService.hasRole(anyString())).thenReturn(false);
+    when(authService.hasRole("ROLE_ADMIN")).thenReturn(true);
+
+    assertTrue(deploymentService.canDeployToEnvironment(Environment.Type.PRODUCTION, GITHUB));
+    verify(authService, never()).hasRole(TumIdentityPolicy.TUM_AUTHORITY);
+  }
+
+  @Test
+  public void deploy_agentMethod_withoutTum_isRefusedBeforeLocking() {
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    when(environmentService.getEnvironmentTypeById(1L))
+        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
+    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
+    when(tumIdentityPolicy.isRequired()).thenReturn(true);
+    when(authService.hasRole(anyString())).thenReturn(true);
+    when(authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)).thenReturn(false);
+
+    assertThrows(
+        SecurityException.class,
+        () -> deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  public void cancel_agentDeploymentWithoutTum_isRefused() {
+    givenAgentDeployment(HeliosDeployment.Status.QUEUED);
+    when(tumIdentityPolicy.isRequired()).thenReturn(true);
+    when(authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)).thenReturn(false);
+
+    assertThrows(SecurityException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
   }
 
   @Test

@@ -85,6 +85,15 @@
         "clientRole": false,
         "containerId": "d8d7002c-dc09-44d1-952d-d415099d7333",
         "attributes": {}
+      },
+      {
+        "id": "3f5d2b9e-6c1a-4e7f-9a2b-7d4c8e1f0a63",
+        "name": "tum",
+        "description": "Linked TUM identity, granted by the tum identity provider. Required to deploy to agent environments.",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "d8d7002c-dc09-44d1-952d-d415099d7333",
+        "attributes": {}
       }
     ],
     "client": {
@@ -1820,6 +1829,39 @@
         "caseSensitiveOriginalUsername": "false",
         "defaultScope": "read:user workflow"
       }
+    },
+    {
+      "alias": "tum",
+      "displayName": "TUM",
+      "internalId": "b7e4c2a1-9d3f-4b6e-8a5c-2f1e0d9c8b74",
+      "providerId": "oidc",
+      "enabled": true,
+      "updateProfileFirstLoginMode": "on",
+      "trustEmail": false,
+      "storeToken": false,
+      "addReadTokenRoleOnCreate": false,
+      "authenticateByDefault": false,
+      "linkOnly": true,
+      "hideOnLogin": true,
+      "config": {
+        "issuer": "https://tum-idp.example.org/realms/CHANGE_ME",
+        "authorizationUrl": "https://tum-idp.example.org/realms/CHANGE_ME/protocol/openid-connect/auth",
+        "tokenUrl": "https://tum-idp.example.org/realms/CHANGE_ME/protocol/openid-connect/token",
+        "jwksUrl": "https://tum-idp.example.org/realms/CHANGE_ME/protocol/openid-connect/certs",
+        "useJwksUrl": "true",
+        "validateSignature": "true",
+        "clientId": "CHANGE_ME",
+        "clientSecret": "CHANGE_ME",
+        "clientAuthMethod": "client_secret_post",
+        "defaultScope": "openid",
+        "pkceEnabled": "true",
+        "pkceMethod": "S256",
+        "syncMode": "FORCE",
+        "acceptsPromptNoneForwardFromClient": "false",
+        "disableUserInfo": "false",
+        "filteredByClaim": "false",
+        "caseSensitiveOriginalUsername": "false"
+      }
     }
   ],
   "identityProviderMappers": [
@@ -1832,6 +1874,16 @@
         "syncMode": "FORCE",
         "userAttribute": "github_id",
         "jsonField": "id"
+      }
+    },
+    {
+      "id": "c9a8b7d6-5e4f-4a3b-9c2d-1e0f9a8b7c65",
+      "name": "tum-realm-role",
+      "identityProviderAlias": "tum",
+      "identityProviderMapper": "oidc-hardcoded-role-idp-mapper",
+      "config": {
+        "syncMode": "FORCE",
+        "role": "tum"
       }
     }
   ],

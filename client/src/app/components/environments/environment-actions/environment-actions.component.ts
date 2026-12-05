@@ -9,9 +9,10 @@ import { TagModule } from 'primeng/tag';
 import { RouterLink } from '@angular/router';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
+import { TumIdentityService } from '@app/core/services/tum-identity.service';
 import { EnvironmentReviewersComponent } from '../environment-reviewers/environment-reviewers.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconCheck, IconCloudUpload, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
+import { IconCheck, IconCloudUpload, IconLink, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
 
 type DeploymentState = NonNullable<EnvironmentDeployment['state']>;
 
@@ -24,6 +25,7 @@ const STALE_DEPLOYMENT_UNLOCK_TIMEOUT_MS = 20 * 60 * 1000;
   providers: [
     provideTablerIcons({
       IconCloudUpload,
+      IconLink,
       IconLock,
       IconLockOpen,
       IconLockPlus,
@@ -52,6 +54,7 @@ export class EnvironmentActionsComponent {
   // Inject required services
   private keycloakService = inject(KeycloakService);
   private permissionService = inject(PermissionService);
+  private tumIdentityService = inject(TumIdentityService);
 
   // Convert methods to computed signals where appropriate
   readonly isLoggedIn = computed(() => this.keycloakService.isLoggedIn());
@@ -65,6 +68,11 @@ export class EnvironmentActionsComponent {
   });
 
   readonly canUserDeploy = computed(() => !!(this.isLoggedIn() && (!this.environment().locked || this.isCurrentUserLocked()) && this.hasDeployPermissions()));
+
+  // Agent environments require a linked TUM identity (enforced by the Helios server as well).
+  readonly tumLinkRequired = computed(() => this.environment().deploymentMethod === 'AGENT' && this.tumIdentityService.linkRequired());
+
+  readonly canDeploy = computed(() => this.canUserDeploy() && !this.tumLinkRequired());
 
   readonly canUnlockShow = computed(
     () => !!(this.isLoggedIn() && (this.environment().lockReservationWillExpireAt !== null || this.isCurrentUserLocked() || this.hasUnlockPermissions()))
@@ -93,6 +101,9 @@ export class EnvironmentActionsComponent {
   readonly getDeployTooltip = computed(() => {
     if (!this.canUserDeploy()) {
       return 'You do not have permission to deploy to this environment.';
+    }
+    if (this.tumLinkRequired()) {
+      return 'Link your TUM account to deploy to this environment.';
     }
     return this.environment().locked ? 'This will deploy to the server.' : 'This will lock the environment then deploy.';
   });
@@ -156,7 +167,7 @@ export class EnvironmentActionsComponent {
   });
 
   readonly canCancelDeployment = computed(() => {
-    return !!(this.isDeploymentInProgress() && this.canUserDeploy() && this.environment().latestDeployment?.workflowRunHtmlUrl);
+    return !!(this.isDeploymentInProgress() && this.canDeploy() && this.environment().latestDeployment?.workflowRunHtmlUrl);
   });
 
   openExternalLink(event: MouseEvent, link?: string): void {
@@ -175,6 +186,11 @@ export class EnvironmentActionsComponent {
 
   onDeploy(event: Event) {
     this.deploy.emit(event);
+  }
+
+  onLinkTum(event: Event) {
+    event.stopPropagation();
+    this.tumIdentityService.link();
   }
 
   onUnlock(event: Event) {

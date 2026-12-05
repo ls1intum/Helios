@@ -56,6 +56,30 @@ describe('KeycloakService', () => {
     expect(login).toHaveBeenCalledWith();
   });
 
+  it('should start Keycloak account linking for the given identity provider', () => {
+    const service = new KeycloakService();
+    const login = vi.fn();
+    (service as unknown as { _keycloak: unknown })._keycloak = { login };
+
+    service.linkIdentityProvider('tum-production');
+
+    expect(login).toHaveBeenCalledWith({ action: 'idp_link:tum-production', redirectUri: window.location.href });
+  });
+
+  it('should refresh the token after a successful account link so the new role appears', async () => {
+    const service = new KeycloakService();
+    const updateToken = vi.fn().mockResolvedValue(true);
+    const keycloakStub: { updateToken: typeof updateToken; onActionUpdate?: (status: string, action?: string) => void } = { updateToken };
+    (service as unknown as { _keycloak: unknown })._keycloak = keycloakStub;
+    (service as unknown as { bindKeycloakEvents: () => void }).bindKeycloakEvents();
+
+    keycloakStub.onActionUpdate?.('cancelled', 'idp_link');
+    expect(updateToken).not.toHaveBeenCalled();
+
+    keycloakStub.onActionUpdate?.('success', 'idp_link');
+    expect(updateToken).toHaveBeenCalledWith(-1);
+  });
+
   it('should broadcast and redirect on manual logout without pre-clearing local auth state', () => {
     const service = new KeycloakService();
     const logout = vi.fn();

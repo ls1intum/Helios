@@ -24,6 +24,7 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
 import de.tum.cit.aet.helios.user.UserRepository;
@@ -74,6 +75,7 @@ public class DeploymentService {
   private final DeploymentApprovalRequestRepository approvalRequestRepository;
   private final UserRepository userRepository;
   private final DeploymentLogChunkRepository logChunkRepository;
+  private final TumIdentityPolicy tumIdentityPolicy;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -126,9 +128,7 @@ public class DeploymentService {
 
   public void deployToEnvironment(DeployRequest deployRequest) {
     validateDeployRequest(deployRequest);
-    validateEnvironmentAndPermissions(deployRequest.environmentId());
-
-    Environment environment = loadEnvironment(deployRequest.environmentId());
+    Environment environment = loadEnvironmentWithDeployPermission(deployRequest.environmentId());
     boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
     Optional<EnvironmentService.ReviewerResolution> agentReviewers = Optional.empty();
     if (agentMethod) {
@@ -169,15 +169,19 @@ public class DeploymentService {
     }
   }
 
-  private void validateEnvironmentAndPermissions(Long environmentId) {
+  // The type lookup is scoped to the current repository; the deployment method (which decides
+  // whether a linked TUM identity is needed) comes from the loaded environment.
+  private Environment loadEnvironmentWithDeployPermission(Long environmentId) {
     Environment.Type environmentType =
         this.environmentService
             .getEnvironmentTypeById(environmentId)
             .orElseThrow(() -> new DeploymentException("Environment not found"));
+    Environment environment = loadEnvironment(environmentId);
 
-    if (!canDeployToEnvironment(environmentType)) {
+    if (!canDeployToEnvironment(environmentType, environment.getDeploymentMethod())) {
       throw new SecurityException("Insufficient permissions to deploy to this environment");
     }
+    return environment;
   }
 
   private Environment loadEnvironment(Long environmentId) {
@@ -308,7 +312,18 @@ public class DeploymentService {
     return workflowParams;
   }
 
-  public boolean canDeployToEnvironment(Environment.Type environmentType) {
+  /**
+   * Whether the current user may deploy to (and cancel deployments of) an environment. Agent
+   * environments additionally require a linked TUM identity unless {@code
+   * helios.deployment.require-tum} is off, so a GitHub credential alone cannot deploy there.
+   */
+  public boolean canDeployToEnvironment(
+      Environment.Type environmentType, Environment.DeploymentMethod deploymentMethod) {
+    if (deploymentMethod == Environment.DeploymentMethod.AGENT
+        && tumIdentityPolicy.isRequired()
+        && !authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)) {
+      return false;
+    }
     if (null != environmentType) {
       switch (environmentType) {
         case PRODUCTION -> {
@@ -622,7 +637,8 @@ public class DeploymentService {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Only deployments to agent environments can be cancelled here");
     }
-    if (!canDeployToEnvironment(deployment.getEnvironment().getType())) {
+    if (!canDeployToEnvironment(
+        deployment.getEnvironment().getType(), deployment.getEnvironment().getDeploymentMethod())) {
       throw new SecurityException("Insufficient permissions to cancel this deployment");
     }
 
