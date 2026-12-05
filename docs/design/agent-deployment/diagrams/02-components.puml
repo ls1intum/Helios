@@ -1,0 +1,53 @@
+@startuml 02-components
+!include style.iuml
+title Component diagram: logical architecture
+
+package "Helios (VM in the AET VPN)" {
+  component "Helios Client\n(Angular)" as Client
+  component "Helios Server\n(Spring Boot)" as Server {
+    component "Deployment Service" as DepSvc
+    component "Approval Service" as AppSvc
+    component "Agent Admin API" as AdminApi
+    component "Agent API" as AgentApi
+    component "Agent Job Service" as JobSvc
+  }
+  database "PostgreSQL" as Db
+  component "Keycloak" as Kc
+}
+
+package "AET VPN" {
+  component "helios-agent\n(Go)" as Agent {
+    component "Poller" as Poller
+    component "Runner" as Runner
+  }
+  component "Ansible" as Ansible
+  component "AET Vault" as Vault
+  component "Target VM\n(systemd or Docker Compose)" as Vm
+}
+
+component "Deployment repository\n(Git, separate from\napplication repositories)" as DepRepo
+component "GitHub\n(application repos, releases)" as Gh
+component "TUM IdP\n(OIDC)" as Tum
+
+Client --> DepSvc : REST /api
+Client --> AdminApi : REST /api/agents
+Client ..> Kc : OIDC login
+Kc --> Tum : OIDC
+
+DepSvc --> Db
+AppSvc --> Db
+JobSvc --> Db
+AdminApi --> Db
+DepSvc ..> AppSvc
+AgentApi ..> JobSvc
+
+Poller --> AgentApi : REST /api/agent (HTTPS)
+Poller ..> Runner
+Runner ..> Vault : login, short-lived token
+Runner ..> DepRepo : git fetch
+Runner ..> Ansible : ansible-playbook\n(token in environment)
+Ansible ..> Vault : read secrets
+Ansible --> Vm : SSH
+Ansible ..> Gh : download WAR /\ncompose config (HTTPS)
+Server ..> Gh : GitHub API (outbound)
+@enduml
