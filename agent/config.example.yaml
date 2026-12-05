@@ -1,0 +1,26 @@
+# Example configuration for helios-agent. Copy it to /etc/helios-agent/config.yaml and adapt it.
+# See docs/admin/agents.rst for the meaning of every key.
+
+helios_url: https://helios.example.internal   # reachable from the AET VPN
+token_file: /var/lib/helios-agent/token       # written at registration, mode 0600
+poll_interval: 5s
+
+deployment_repository:                         # local clone, set up by the operator
+  dir: /opt/artemis-ansible                    # separate from the application repositories
+  branch: main                                 # brought up to date before every job
+ansible_inventory: hosts                       # relative to deployment_repository.dir
+
+vault:                                         # optional; if present, every job gets a token
+  address: https://vault.aet.cit.tum.de
+  role_id_file: /etc/helios-agent/vault-role-id        # mode 0600
+  secret_id_file: /etc/helios-agent/vault-secret-id    # mode 0600
+
+environments:                                  # the allow-list
+  artemis-test1.artemis.cit.tum.de:            # Docker Compose based; must equal the Helios environment name
+    inventory_group: artemistest1              # passed to --limit
+    playbook: playbooks/artemis-tests/artemis-tests.yml   # relative to the clone
+    timeout: 20m
+  staging1.artemis.cit.tum.de:                 # VM based (WAR on several nodes)
+    inventory_group: artemis_staging1_nodes
+    playbook: playbooks/artemis-staging1/nodes-version-update.yml
+    timeout: 30m
