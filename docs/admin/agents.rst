@@ -182,12 +182,20 @@ For an agent environment, note:
 
 - A deployment needs an **enabled agent** that serves the environment; otherwise Helios refuses it.
 - A deployment in ``WAITING``, ``QUEUED`` or ``IN_PROGRESS`` blocks further deployments to that
-  environment until it finishes or is cancelled.
+  environment until it finishes or is cancelled. While it does, the environment's deployment method
+  cannot be changed either (``409``). Every deployment keeps the method it was created with, so an
+  agent only ever claims deployments created for *Helios Runner*, and GitHub events never touch them.
 - If the agent is offline (no contact for ``helios.agent.offline-after``, default one minute), the
   environment shows an **Agent offline** tag and queued jobs wait until the agent is back.
 - Agent deployments are timed out **only** by the silence timeout: if an agent is silent for
   ``helios.agent.silent-after`` (default ten minutes) while a job is ``IN_PROGRESS``, Helios sets it
   to ``FAILED`` and the environment is free again. Waiting or queued jobs are never failed by a timeout.
+- An agent runs one job at a time and does not poll while it runs one. If an agent crashes or is
+  restarted during a job (systemd restarts it after ten seconds, so it is never silent long enough for
+  the silence timeout), its first poll after the restart sets that job to ``FAILED`` with the log
+  line ``agent restarted; job abandoned`` before it claims a new one.
+- If a job was already ended in Helios while the agent was cut off (for example by the silence
+  timeout), the agent's next log or status call tells it to stop the playbook.
 - **Approvals** happen in Helios. Required reviewers must be **explicit users** (a team as
   reviewer is rejected) and need a linked TUM identity.
 - Users with write permission see the **live log**. Cancelling a waiting or queued deployment is
@@ -255,7 +263,8 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    * - Key
      - Meaning
    * - ``helios_url``
-     - Base URL of Helios as reachable from the agent host.
+     - Base URL of Helios as reachable from the agent host. Must be ``https``; ``http`` is accepted
+       only for ``localhost``, ``127.0.0.1`` and ``::1``.
    * - ``token_file``
      - Where the agent token is stored after registration (mode ``0600``).
    * - ``poll_interval``
@@ -266,7 +275,8 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    * - ``ansible_inventory``
      - Inventory path, relative to the clone.
    * - ``vault``
-     - Optional. ``address`` (http(s) URL) and ``role_id_file`` / ``secret_id_file``, the files
+     - Optional. ``address`` (``https`` URL; ``http`` only for a loopback host) and
+       ``role_id_file`` / ``secret_id_file``, the files
        holding the AppRole ``role_id`` and ``secret_id``. If the section is present, all three keys
        are required. Without it, jobs run without a Vault token.
    * - ``environments``
@@ -333,7 +343,10 @@ Because an agent needs a non-interactive identity, every agent gets an **AppRole
   ``ansible-playbook`` and revokes the token with ``POST /v1/auth/token/revoke-self`` when the run
   ends (also after timeout, cancel or agent shutdown). A rotated ``secret_id`` takes effect with the
   next job; no restart is needed. If revoking fails, the log says so and the token expires with its
-  TTL. The token, ``role_id`` and ``secret_id`` never appear in a log.
+  TTL. The token, ``role_id`` and ``secret_id`` never appear in an agent log message. Should a playbook
+  print the token, the agent replaces it with ``[redacted]`` before the line enters the job log.
+- The agent follows a redirect from Vault only within the configured scheme and host, so the
+  ``secret_id`` and tokens are never sent to another server.
 - The AppRole's token TTL must be **longer than the longest job timeout**.
 - **Rotate the** ``secret_id`` on a documented schedule and update the file on the agent host.
 - Which secrets are read is decided by the playbooks in the deployment repository, never by a job.
@@ -380,10 +393,13 @@ It needs ``git`` and ``ansible-playbook`` on the host.
 Operations:
 
 - Collect the journald log of the agent in the central log system.
-- Upgrade by replacing the binary while the agent is idle. A job interrupted by a restart fails after
-  the silence time.
+- Upgrade by replacing the binary while the agent is idle. A job interrupted by a restart is set to
+  ``FAILED`` when the restarted agent polls again (log line ``agent restarted; job abandoned``).
 - If Helios is unreachable, the agent keeps status and log in memory and re-sends them with back-off;
-  a running job finishes meanwhile.
+  a running job finishes meanwhile. If Helios is reachable but keeps failing to store the remaining
+  log of a finished job (five server errors in a row), the agent discards that log and reports the
+  status anyway.
+- Control characters in the playbook output (except tab) are removed before the output is sent.
 - Deploy the agent itself with Ansible.
 
 .. _agents-tum:
@@ -392,9 +408,17 @@ TUM identity (Keycloak)
 -----------------------
 
 Deploying to, approving for and cancelling on agent environments requires a **linked TUM identity**
-in addition to the GitHub repository role, so a stolen GitHub token cannot deploy. Users keep
-logging in with GitHub; they link their TUM account once with the *Link TUM account* button next to
-*Deploy*.
+(the realm role ``tum``) in addition to the GitHub repository role. Users keep logging in with
+GitHub; they link their TUM account once with the *Link TUM account* button next to *Deploy*.
+
+.. important::
+
+   This raises the bar only for GitHub accounts that have **never** been linked. The ``tum`` role is
+   stored on the Keycloak user, so every later login of a linked user -- including one with GitHub
+   credentials alone -- carries ``ROLE_TUM``. A stolen GitHub credential of a linked user can
+   therefore still deploy to agent environments. Requiring a step-up, i.e. a session that was
+   authenticated through the ``tum`` identity provider, is an **open design decision that must be
+   settled before production**.
 
 The Keycloak setup (OpenID Connect identity provider with alias ``tum``, link only, and a *Hardcoded
 Role* mapper that grants the realm role ``tum``) is described in
@@ -501,10 +525,18 @@ Troubleshooting
    * - Agent is down
      - Jobs stay ``QUEUED``; the environment shows *Agent offline*. Restart the agent.
    * - Agent died during a job
-     - After ``helios.agent.silent-after`` the job is ``FAILED`` and the environment is free.
+     - When the agent is back (systemd restarts it), its first poll sets the job to ``FAILED`` with
+       the log line ``agent restarted; job abandoned``. If it stays down, the job is ``FAILED`` after
+       ``helios.agent.silent-after``. Either way the environment is free again.
    * - Deployment is refused with ``409``
-     - No enabled agent serves the environment, or another deployment of it is still ``WAITING``,
-       ``QUEUED`` or ``IN_PROGRESS``. Check ``GET /api/agents`` and cancel the stuck deployment.
+     - No enabled agent serves the environment, or the required reviewers are not explicit users or
+       leave nobody eligible to approve. Check ``GET /api/agents`` and the reviewer rule.
+   * - Deployment fails with *Deployment is still in progress, please wait.* (HTTP ``500``)
+     - Another deployment of the environment is still ``WAITING``, ``QUEUED`` or ``IN_PROGRESS``.
+       Wait for it or cancel it.
+   * - Changing the deployment method is refused with ``409``
+     - The latest deployment of the environment is still ``WAITING``, ``QUEUED`` or
+       ``IN_PROGRESS``. Wait for it or cancel it first.
    * - Agent receives ``401``
      - The agent was disabled or its token is wrong. Disable it, create a new agent and enroll
        again.

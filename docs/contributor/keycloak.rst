@@ -220,8 +220,8 @@ TUM Identity (Agent Environments)
 ---------------------------------
 
 Deploying to an environment whose deployment method is ``AGENT`` (and cancelling or approving
-deployments there) requires a **linked TUM identity**, so a GitHub credential alone cannot deploy.
-Users still log in with GitHub. They link a TUM account once through Keycloak's
+deployments there) requires a **linked TUM identity**, so a GitHub account that was never linked
+cannot deploy there. Users still log in with GitHub. They link a TUM account once through Keycloak's
 application-initiated account linking (``kc_action=idp_link:<alias>``); the client offers a
 *Link TUM account* button next to *Deploy* for this.
 
@@ -237,6 +237,13 @@ How it fits together:
   agent environments. ``GET /api/user-permissions/tum`` tells the client whether the identity is
   required and linked, and which identity provider alias to link.
 - After a successful link the client refreshes the token so the new role is used right away.
+
+.. important::
+
+   The ``tum`` role persists on the Keycloak user. Once an account is linked, a login with GitHub
+   credentials alone also carries ``ROLE_TUM``, so a stolen GitHub credential of a linked user can
+   still deploy to agent environments. Requiring a step-up (a session authenticated through the
+   ``tum`` identity provider) is an open design decision that must be settled before production.
 
 Application server properties:
 
