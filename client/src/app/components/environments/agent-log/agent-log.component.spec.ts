@@ -2,6 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { client } from '@app/core/modules/openapi/client.gen';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
+import { getAgentDeploymentLogQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { vi } from 'vitest';
 import { AgentLogComponent } from './agent-log.component';
 
@@ -56,6 +57,25 @@ describe('AgentLogComponent', () => {
     expect(logRequests().length).toBe(2);
     await vi.advanceTimersByTimeAsync(3000);
     expect(logRequests().length).toBe(3);
+  });
+
+  it('fetches the log once more when the deployment turns terminal', async () => {
+    await settle();
+    expect(logRequests().length).toBe(1);
+    respond({ lines: ['pulling image', 'deploy failed: exit 1'], truncated: false });
+    fixture.componentRef.setInput('state', 'FAILURE');
+    await settle();
+    await vi.advanceTimersByTimeAsync(0);
+    fixture.detectChanges();
+    expect(logRequests().length).toBe(2);
+    expect(host().textContent).toContain('deploy failed: exit 1');
+  });
+
+  it('does not serve a cached log when shown again', async () => {
+    queryClient.setQueryData(getAgentDeploymentLogQueryKey({ path: { id: 9 } }), { lines: ['stale'], truncated: false });
+    await settle();
+    expect(logRequests().length).toBe(1);
+    expect(host().textContent).toContain('pulling image');
   });
 
   it('stops polling once the deployment reaches a terminal status', async () => {

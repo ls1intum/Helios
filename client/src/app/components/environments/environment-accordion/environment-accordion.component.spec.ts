@@ -194,12 +194,14 @@ describe('EnvironmentAccordionComponent', () => {
   describe('Helios Runner environments', () => {
     const agentDeployment = { id: 12, type: 'HELIOS' as const, state: 'IN_PROGRESS' as const, ref: 'main' };
 
+    const originalConfig = client.getConfig();
+
     beforeEach(() => {
       const fetchMock = vi.fn(async () => new Response(JSON.stringify({ lines: ['agent output line'], truncated: false }), { headers: { 'Content-Type': 'application/json' } }));
       client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
     });
 
-    afterEach(() => client.setConfig({ fetch: undefined as unknown as typeof fetch }));
+    afterEach(() => client.setConfig({ baseUrl: originalConfig.baseUrl, fetch: originalConfig.fetch }));
 
     it.each([
       ['AGENT', false, true],

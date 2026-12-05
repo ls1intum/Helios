@@ -135,8 +135,8 @@
 
             <app-workflow-jobs-status [latestDeployment]="environment().latestDeployment" />
 
-            @if (showAgentLog()) {
-              <app-agent-log [heliosDeploymentId]="environment().latestDeployment!.id" [state]="environment().latestDeployment?.state" />
+            @if (showAgentLog() && latestDeploymentId(); as deploymentId) {
+              <app-agent-log [heliosDeploymentId]="deploymentId" [state]="environment().latestDeployment?.state" />
             }
           </div>
         } @else {
