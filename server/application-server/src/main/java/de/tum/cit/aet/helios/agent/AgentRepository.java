@@ -18,6 +18,10 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
   @Query("SELECT a FROM Agent a JOIN a.environments e WHERE e.id = :environmentId")
   List<Agent> findByEnvironmentId(@Param("environmentId") Long environmentId);
 
+  /** Ids of the environments served by the agent. */
+  @Query("SELECT e.id FROM Agent a JOIN a.environments e WHERE a.id = :agentId")
+  List<Long> findEnvironmentIds(@Param("agentId") Long agentId);
+
   /**
    * Atomically consumes the enrollment token: succeeds (returns 1) for exactly one caller even
    * under concurrent registration.

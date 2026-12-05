@@ -3,6 +3,7 @@ package de.tum.cit.aet.helios.heliosdeployment;
 import de.tum.cit.aet.helios.environment.Environment;
 import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -119,5 +120,27 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
           + "AND hd.deploymentId IS NULL "
           + "AND hd.workflowRunId IS NULL")
   List<HeliosDeployment> findStuckDeploymentsWithoutDeploymentIdAndWorkflowRunIdIsNull(
+      @Param("threshold") OffsetDateTime threshold);
+
+  /**
+   * Claims the oldest queued deployment of the given environments. The row lock with SKIP LOCKED
+   * makes the claim exclusive under concurrency; must run inside a transaction. The environment
+   * ids must not be empty.
+   */
+  @Query(
+      value =
+          "SELECT * FROM helios_deployment "
+              + "WHERE status = 'QUEUED' AND environment_id IN (:environmentIds) "
+              + "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+      nativeQuery = true)
+  Optional<HeliosDeployment> findNextQueuedForUpdate(
+      @Param("environmentIds") Collection<Long> environmentIds);
+
+  /** Running agent deployments whose agent has not been in contact since {@code threshold}. */
+  @Query(
+      "SELECT hd FROM HeliosDeployment hd JOIN FETCH hd.agent a "
+          + "WHERE hd.status = 'IN_PROGRESS' "
+          + "AND (a.lastSeenAt IS NULL OR a.lastSeenAt < :threshold)")
+  List<HeliosDeployment> findInProgressOfSilentAgents(
       @Param("threshold") OffsetDateTime threshold);
 }

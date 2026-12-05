@@ -1,0 +1,480 @@
+package de.tum.cit.aet.helios.agent;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import de.tum.cit.aet.helios.HeliosIntegrationTest;
+import de.tum.cit.aet.helios.agent.dto.JobDto;
+import de.tum.cit.aet.helios.deployment.DeploymentService;
+import de.tum.cit.aet.helios.environment.Environment;
+import de.tum.cit.aet.helios.environment.EnvironmentRepository;
+import de.tum.cit.aet.helios.environment.EnvironmentService;
+import de.tum.cit.aet.helios.filters.RepositoryContext;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.ResultActions;
+
+class AgentJobIT extends HeliosIntegrationTest {
+
+  private static final long REPO = 1L;
+  private static final long ENV_1 = 11L;
+  private static final long ENV_2 = 12L;
+  private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
+  private static final int CAP = 5 * 1024 * 1024;
+
+  @Autowired private AgentService agentService;
+  @Autowired private AgentRepository agentRepository;
+  @Autowired private AgentJobService jobService;
+  @Autowired private AgentJobTimeoutService timeoutService;
+  @Autowired private DeploymentService deploymentService;
+  @Autowired private EnvironmentService environmentService;
+  @Autowired private EnvironmentRepository environmentRepository;
+
+  private JdbcTemplate jdbc;
+  private Agent agent1;
+  private String token1;
+  private String token2;
+
+  @BeforeEach
+  void seed() {
+    jdbc = new JdbcTemplate(dataSource);
+    jdbc.execute("TRUNCATE TABLE repository CASCADE");
+    jdbc.execute("TRUNCATE TABLE agent CASCADE");
+    jdbc.update(
+        "INSERT INTO repository (repository_id, has_issues, has_projects, has_wiki, is_archived, "
+            + "is_disabled, is_private, stargazers_count, watchers_count, name_with_owner) "
+            + "VALUES (?, false, false, false, false, false, false, 0, 0, ?)",
+        REPO,
+        "ls1intum/repo");
+    insertEnv(ENV_1, "env-1");
+    insertEnv(ENV_2, "env-2");
+    token1 = newAgent("runner-1", ENV_1);
+    token2 = newAgent("runner-2", ENV_2);
+    agent1 = agentRepository.findAll().stream()
+        .filter(a -> a.getName().equals("runner-1"))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private void insertEnv(long id, String name) {
+    jdbc.update(
+        "INSERT INTO environment (id, repository_id, name, enabled, locked, deployment_method, "
+            + "version) VALUES (?, ?, ?, true, false, 'AGENT', 0)",
+        id,
+        REPO,
+        name);
+  }
+
+  /** Creates and enrolls an agent; returns its token. */
+  private String newAgent(String name, long environmentId) {
+    RepositoryContext.setRepositoryId(String.valueOf(REPO));
+    try {
+      String enrollment = agentService.create(name, Set.of(environmentId)).enrollmentToken();
+      return agentService.register(enrollment).orElseThrow().agentToken();
+    } finally {
+      RepositoryContext.clear();
+    }
+  }
+
+  private long insertDeployment(long environmentId, String status) {
+    return insertDeployment(environmentId, status, OffsetDateTime.now());
+  }
+
+  private long insertDeployment(long environmentId, String status, OffsetDateTime createdAt) {
+    return jdbc.queryForObject(
+        "INSERT INTO helios_deployment (environment_id, triggering_user, status, "
+            + "status_updated_at, created_at, updated_at, sha, branch_name) "
+            + "VALUES (?, 'user-1', ?, ?, ?, ?, ?, 'main') RETURNING id",
+        Long.class,
+        environmentId,
+        status,
+        createdAt,
+        createdAt,
+        createdAt,
+        SHA);
+  }
+
+  /** An IN_PROGRESS job already claimed by agent 1. */
+  private long runningJob() {
+    long id = insertDeployment(ENV_1, "IN_PROGRESS");
+    jdbc.update("UPDATE helios_deployment SET agent_id = ? WHERE id = ?", agent1.getId(), id);
+    return id;
+  }
+
+  private String statusOf(long id) {
+    return jdbc.queryForObject(
+        "SELECT status FROM helios_deployment WHERE id = ?", String.class, id);
+  }
+
+  private ResultActions poll(String token) throws Exception {
+    return mockMvc.perform(post("/api/agent/poll").header("Authorization", "Bearer " + token));
+  }
+
+  private ResultActions reportStatus(String token, long id, String status) throws Exception {
+    return mockMvc.perform(
+        post("/api/agent/jobs/{id}/status", id)
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"status\":\"" + status + "\"}"));
+  }
+
+  private ResultActions log(String token, long id, String linesJson) throws Exception {
+    return mockMvc.perform(
+        post("/api/agent/jobs/{id}/log", id)
+            .header("Authorization", "Bearer " + token)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"lines\":" + linesJson + "}"));
+  }
+
+  // ---- claim ----
+
+  @Test
+  void poll_withoutRepositoryHeader_claimsQueuedJob() throws Exception {
+    long id = insertDeployment(ENV_1, "QUEUED");
+    poll(token1)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.jobId", is((int) id)))
+        .andExpect(jsonPath("$.environmentName", is("env-1")))
+        .andExpect(jsonPath("$.commitSha", is(SHA)))
+        .andExpect(jsonPath("$.requestedBy", is("user-1")));
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT agent_id FROM helios_deployment WHERE id = ?", Long.class, id))
+        .isEqualTo(agent1.getId());
+    poll(token1).andExpect(status().isNoContent());
+  }
+
+  @Test
+  void claim_isExclusiveUnderConcurrency() throws Exception {
+    insertDeployment(ENV_1, "QUEUED");
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      CountDownLatch start = new CountDownLatch(1);
+      Callable<Optional<JobDto>> task =
+          () -> {
+            start.await();
+            return jobService.claimNext(agentRepository.findById(agent1.getId()).orElseThrow());
+          };
+      Future<Optional<JobDto>> a = pool.submit(task);
+      Future<Optional<JobDto>> b = pool.submit(task);
+      start.countDown();
+      long claimed = List.of(a.get(), b.get()).stream().filter(Optional::isPresent).count();
+      assertThat(claimed).isEqualTo(1);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void claim_onlyOwnEnvironments() throws Exception {
+    long foreign = insertDeployment(ENV_2, "QUEUED");
+    poll(token1).andExpect(status().isNoContent());
+    assertThat(statusOf(foreign)).isEqualTo("QUEUED");
+  }
+
+  @Test
+  void claim_skipsWaitingApproval() throws Exception {
+    long waiting = insertDeployment(ENV_1, "WAITING");
+    poll(token1).andExpect(status().isNoContent());
+    assertThat(statusOf(waiting)).isEqualTo("WAITING");
+  }
+
+  @Test
+  void claim_takesOldestFirst() throws Exception {
+    long newer = insertDeployment(ENV_1, "QUEUED", OffsetDateTime.now().minusMinutes(1));
+    long older = insertDeployment(ENV_1, "QUEUED", OffsetDateTime.now().minusMinutes(5));
+    poll(token1).andExpect(jsonPath("$.jobId", is((int) older)));
+    assertThat(statusOf(newer)).isEqualTo("QUEUED");
+  }
+
+  // ---- status ----
+
+  @Test
+  void status_foreignJob_returns404() throws Exception {
+    long id = runningJob();
+    reportStatus(token2, id, "DEPLOYMENT_SUCCESS").andExpect(status().isNotFound());
+    reportStatus(token1, 999999L, "DEPLOYMENT_SUCCESS").andExpect(status().isNotFound());
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void status_invalidValue_returns400() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "WAITING").andExpect(status().isBadRequest());
+    reportStatus(token1, id, "IN_PROGRESS").andExpect(status().isBadRequest());
+    reportStatus(token1, id, "bogus").andExpect(status().isBadRequest());
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void status_success_marksEnvironmentDeployed() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "DEPLOYMENT_SUCCESS")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.cancelRequested", is(false)));
+    assertThat(statusOf(id)).isEqualTo("DEPLOYMENT_SUCCESS");
+    Environment env = environmentRepository.findById(ENV_1).orElseThrow();
+    assertThat(env.getDeployedAt()).isNotNull();
+    assertThat(env.getStatusChangedAt()).isNotNull();
+  }
+
+  @Test
+  void status_duplicateTerminal_isIdempotent() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+    OffsetDateTime first =
+        jdbc.queryForObject(
+            "SELECT status_updated_at FROM helios_deployment WHERE id = ?",
+            OffsetDateTime.class,
+            id);
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+    assertThat(statusOf(id)).isEqualTo("FAILED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status_updated_at FROM helios_deployment WHERE id = ?",
+                OffsetDateTime.class,
+                id))
+        .isEqualTo(first);
+  }
+
+  @Test
+  void status_conflictingTerminal_returns409() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+    reportStatus(token1, id, "DEPLOYMENT_SUCCESS").andExpect(status().isConflict());
+    assertThat(statusOf(id)).isEqualTo("FAILED");
+  }
+
+  // ---- log ----
+
+  @Test
+  void log_appendsChunksInOrder() throws Exception {
+    long id = runningJob();
+    log(token1, id, "[\"one\",\"two\"]").andExpect(status().isOk());
+    log(token1, id, "[\"three\"]").andExpect(status().isOk());
+    List<String> texts =
+        jdbc.queryForList(
+            "SELECT text FROM deployment_log_chunk WHERE deployment_id = ? ORDER BY seq",
+            String.class,
+            id);
+    assertThat(String.join("\n", texts)).isEqualTo("one\ntwo\nthree");
+  }
+
+  @Test
+  void log_foreignJob_returns404() throws Exception {
+    long id = runningJob();
+    log(token2, id, "[\"x\"]").andExpect(status().isNotFound());
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM deployment_log_chunk", Long.class))
+        .isZero();
+  }
+
+  @Test
+  void log_oversizedRequest_returns413() throws Exception {
+    long id = runningJob();
+    String big = "\"" + "x".repeat(64 * 1024 + 1) + "\"";
+    log(token1, id, "[" + big + "]").andExpect(status().isPayloadTooLarge());
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM deployment_log_chunk", Long.class))
+        .isZero();
+  }
+
+  @Test
+  void log_maxSizedRequest_isAccepted() throws Exception {
+    long id = runningJob();
+    String ok = "\"" + "x".repeat(64 * 1024) + "\"";
+    log(token1, id, "[" + ok + "]").andExpect(status().isOk());
+  }
+
+  @Test
+  void log_totalCapTruncatesWithMarker() throws Exception {
+    long id = runningJob();
+    jdbc.update(
+        "INSERT INTO deployment_log_chunk (deployment_id, seq, text, created_at) "
+            + "VALUES (?, 0, repeat('x', ?), now())",
+        id,
+        CAP - 10);
+    log(token1, id, "[\"" + "y".repeat(100) + "\"]").andExpect(status().isOk());
+
+    List<String> texts =
+        jdbc.queryForList(
+            "SELECT text FROM deployment_log_chunk WHERE deployment_id = ? ORDER BY seq",
+            String.class,
+            id);
+    assertThat(texts.getLast()).contains("truncated");
+    long total = texts.stream().mapToLong(String::length).sum();
+    assertThat(total).isLessThan(CAP + 200);
+    assertThat(String.join("", texts)).doesNotContain("y".repeat(11));
+
+    int chunks = texts.size();
+    log(token1, id, "[\"more\"]").andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM deployment_log_chunk WHERE deployment_id = ?",
+                Integer.class,
+                id))
+        .isEqualTo(chunks);
+  }
+
+  // ---- cancel flag ----
+
+  @Test
+  void cancelFlag_returnedOnLogAndStatus() throws Exception {
+    long id = runningJob();
+    log(token1, id, "[]").andExpect(jsonPath("$.cancelRequested", is(false)));
+    jdbc.update("UPDATE helios_deployment SET cancel_requested = true WHERE id = ?", id);
+    log(token1, id, "[\"x\"]").andExpect(jsonPath("$.cancelRequested", is(true)));
+    reportStatus(token1, id, "CANCELLED")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.cancelRequested", is(true)));
+    assertThat(statusOf(id)).isEqualTo("CANCELLED");
+  }
+
+  // ---- contact tracking ----
+
+  @Test
+  void lastSeen_notRewrittenWithin30s() throws Exception {
+    long id = runningJob();
+    log(token1, id, "[]").andExpect(status().isOk());
+    OffsetDateTime first = agentRepository.findById(agent1.getId()).orElseThrow().getLastSeenAt();
+    assertThat(first).isNotNull();
+    log(token1, id, "[\"x\"]").andExpect(status().isOk());
+    assertThat(agentRepository.findById(agent1.getId()).orElseThrow().getLastSeenAt())
+        .isEqualTo(first);
+  }
+
+  @Test
+  void heartbeat_emptyLog_refreshesStatusUpdatedAt_throttled() throws Exception {
+    long id = runningJob();
+    jdbc.update(
+        "UPDATE helios_deployment SET status_updated_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(5),
+        id);
+    log(token1, id, "[]").andExpect(status().isOk());
+    OffsetDateTime refreshed =
+        jdbc.queryForObject(
+            "SELECT status_updated_at FROM helios_deployment WHERE id = ?",
+            OffsetDateTime.class,
+            id);
+    assertThat(refreshed).isAfter(OffsetDateTime.now().minusSeconds(30));
+
+    log(token1, id, "[]").andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT status_updated_at FROM helios_deployment WHERE id = ?",
+                OffsetDateTime.class,
+                id))
+        .isEqualTo(refreshed);
+  }
+
+  @Test
+  void longQuietJob_isNotMarkedUnknownByRedeploy() {
+    long id = runningJob();
+    jdbc.update(
+        "UPDATE helios_deployment SET status_updated_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(25),
+        id);
+    Environment env = environmentRepository.findById(ENV_1).orElseThrow();
+    // without any heartbeat the existing 20-minute rule would release the environment
+    assertThat(canRedeploy(env))
+        .isTrue();
+
+    jdbc.update(
+        "UPDATE helios_deployment SET status = 'IN_PROGRESS', status_updated_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(25),
+        id);
+    assertThatCode(() -> log(token1, id, "[]")).doesNotThrowAnyException();
+    assertThat(canRedeploy(env))
+        .isFalse();
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+  }
+
+  private Boolean canRedeploy(Environment env) {
+    return ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", env, 20L);
+  }
+
+  // ---- timeout ----
+
+  @Test
+  void timeout_failsJobOfSilentAgent() {
+    final long silent = runningJob();
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(11),
+        agent1.getId());
+    long active = insertDeployment(ENV_2, "IN_PROGRESS");
+    jdbc.update(
+        "UPDATE helios_deployment SET agent_id = (SELECT id FROM agent WHERE name = 'runner-2') "
+            + "WHERE id = ?",
+        active);
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = now() WHERE name = 'runner-2'");
+
+    Environment env = environmentRepository.findById(ENV_1).orElseThrow();
+    assertThatThrownBy(
+            () ->
+                ReflectionTestUtils.invokeMethod(
+                    environmentService, "validateNoBlockingActiveDeployment", env))
+        .isNotNull();
+
+    timeoutService.failSilentAgentJobs();
+
+    assertThat(statusOf(silent)).isEqualTo("FAILED");
+    assertThat(statusOf(active)).isEqualTo("IN_PROGRESS");
+    assertThat(
+            jdbc.queryForList(
+                "SELECT text FROM deployment_log_chunk WHERE deployment_id = ?",
+                String.class,
+                silent))
+        .anyMatch(t -> t.contains("agent went silent"));
+    // the existing unlock guard no longer blocks
+    assertThatCode(
+            () ->
+                ReflectionTestUtils.invokeMethod(
+                    environmentService, "validateNoBlockingActiveDeployment", env))
+        .doesNotThrowAnyException();
+  }
+
+  // ---- environment DTO ----
+
+  @Test
+  void environmentDto_agentOnline_followsLastSeen_andIsNullForGithub() throws Exception {
+    jdbc.update(
+        "INSERT INTO environment (id, repository_id, name, enabled, locked, version) "
+            + "VALUES (13, ?, 'env-gh', true, false, 0)",
+        REPO);
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusSeconds(10),
+        agent1.getId());
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = ? WHERE name = 'runner-2'",
+        OffsetDateTime.now().minusMinutes(5));
+    mockMvc
+        .perform(get("/api/environments").header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.name=='env-1')].agentOnline", contains(true)))
+        .andExpect(jsonPath("$[?(@.name=='env-2')].agentOnline", contains(false)))
+        .andExpect(jsonPath("$[?(@.name=='env-gh')].agentOnline", contains(nullValue())));
+  }
+}

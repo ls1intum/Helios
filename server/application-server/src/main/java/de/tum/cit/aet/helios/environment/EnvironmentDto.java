@@ -165,6 +165,16 @@ public record EnvironmentDto(
       LatestDeploymentUnion latestUnion,
       Optional<EnvironmentStatus> latestStatus,
       DeploymentDurationEstimate estimate) {
+    return fromEnvironment(environment, latestUnion, latestStatus, estimate, null);
+  }
+
+  /** Like above, with the online state of the environment's agent (null for GitHub). */
+  public static EnvironmentDto fromEnvironment(
+      Environment environment,
+      LatestDeploymentUnion latestUnion,
+      Optional<EnvironmentStatus> latestStatus,
+      DeploymentDurationEstimate estimate,
+      Boolean agentOnline) {
     // If union is null or none(), we won't have a 'latestDeployment'
     EnvironmentDeployment envDeployment = null;
     if (latestUnion != null && !latestUnion.isNone()) {
@@ -207,7 +217,7 @@ public record EnvironmentDto(
         environment.getLockWillExpireAt(),
         environment.getLockReservationExpiresAt(),
         environment.getDeploymentMethod(),
-        null);
+        agentOnline);
   }
 
   /** Overload if you just want to create an EnvironmentDto with no "latestDeployment" info. */

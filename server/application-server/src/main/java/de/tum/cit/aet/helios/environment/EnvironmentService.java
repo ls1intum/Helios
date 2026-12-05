@@ -2,6 +2,8 @@ package de.tum.cit.aet.helios.environment;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
+import de.tum.cit.aet.helios.agent.AgentService;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
@@ -72,9 +74,28 @@ public class EnvironmentService {
   private final GitRepoRepository gitRepoRepository;
   private final GitHubService gitHubService;
   private final NatsNotificationPublisherService notificationPublisherService;
+  private final AgentRepository agentRepository;
+  private final AgentService agentService;
 
   public Optional<EnvironmentDto> getEnvironmentById(Long id) {
-    return findScopedById(id).map(EnvironmentDto::fromEnvironment);
+    return findScopedById(id)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    agentOnline(environment)));
+  }
+
+  /** Whether the agent of an AGENT environment is online; null for other methods. */
+  private Boolean agentOnline(Environment environment) {
+    if (environment.getDeploymentMethod() != Environment.DeploymentMethod.AGENT) {
+      return null;
+    }
+    return agentRepository.findByEnvironmentId(environment.getId()).stream()
+        .anyMatch(agent -> agentService.isOnline(agent.getLastSeenAt()));
   }
 
   public Optional<Environment.Type> getEnvironmentTypeById(Long id) {
@@ -107,7 +128,8 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment));
             })
         .collect(Collectors.toList());
   }
@@ -125,7 +147,8 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment));
             })
         .collect(Collectors.toList());
   }
