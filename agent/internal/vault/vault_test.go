@@ -220,3 +220,53 @@ func TestVault_requestsAreBounded(t *testing.T) {
 		t.Fatalf("login was not bounded: %v", time.Since(start))
 	}
 }
+
+func TestVault_refusesRedirectToAnotherHost(t *testing.T) {
+	other := newFakeVault(t)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.srv.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	// 127.0.0.1 and localhost are different hosts as far as a redirect is concerned.
+	target := strings.Replace(redirector.URL, "127.0.0.1", "localhost", 1)
+	redirector2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target+r.URL.Path, http.StatusPermanentRedirect)
+	}))
+	t.Cleanup(redirector2.Close)
+
+	for _, address := range []string{redirector.URL, redirector2.URL} {
+		c := newClient(t, address)
+		_, err := c.Login(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "redirect") {
+			t.Fatalf("login via %s: expected a refused redirect, got %v", address, err)
+		}
+		assertNoSecrets(t, err)
+		if err := c.Revoke(context.Background(), token); err == nil {
+			t.Fatalf("revoke via %s followed a cross-host redirect", address)
+		}
+	}
+	other.mu.Lock()
+	defer other.mu.Unlock()
+	if len(other.loginBodies) != 0 || len(other.revoked) != 0 {
+		t.Fatalf("credentials reached the redirect target: logins=%d revokes=%q", len(other.loginBodies), other.revoked)
+	}
+}
+
+func TestVault_followsSameHostRedirect(t *testing.T) {
+	f := newFakeVault(t)
+	mux := http.NewServeMux()
+	var srv *httptest.Server
+	mux.HandleFunc("/old/v1/auth/approle/login", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, srv.URL+"/v1/auth/approle/login", http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		f.srv.Config.Handler.ServeHTTP(w, r)
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	got, err := newClient(t, srv.URL+"/old").Login(context.Background())
+	if err != nil || got != token {
+		t.Fatalf("Login via same-host redirect = %q, %v", got, err)
+	}
+}

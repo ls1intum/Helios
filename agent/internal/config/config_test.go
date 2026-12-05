@@ -230,3 +230,19 @@ func TestLoad_rejectsBranchWithMetacharacters(t *testing.T) {
 	mustFail(t, strings.Replace(validYAML, "branch: release", `branch: "main; touch x"`, 1), "deployment_repository.branch")
 	mustFail(t, strings.Replace(validYAML, "branch: release", "branch: -x", 1), "deployment_repository.branch")
 }
+
+func TestLoad_requiresHTTPSExceptForLoopback(t *testing.T) {
+	for _, bad := range []string{"http://helios.example.internal", "http://10.0.0.5:8080", "ftp://helios.example.internal"} {
+		mustFail(t, strings.Replace(validYAML, "helios_url: https://helios.example.internal", "helios_url: "+bad, 1), "helios_url")
+	}
+	for _, bad := range []string{"http://vault.example", "http://192.168.1.2:8200"} {
+		mustFail(t, strings.Replace(validYAML, "address: https://vault.example", "address: "+bad, 1), "vault.address")
+	}
+	for _, ok := range []string{"http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
+		yaml := strings.Replace(validYAML, "helios_url: https://helios.example.internal", "helios_url: "+ok, 1)
+		yaml = strings.Replace(yaml, "address: https://vault.example", "address: "+ok, 1)
+		if _, err := Load(writeConfig(t, yaml)); err != nil {
+			t.Fatalf("loopback http URL %q rejected: %v", ok, err)
+		}
+	}
+}

@@ -39,7 +39,24 @@ func (c Client) httpClient() *http.Client {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return &http.Client{Timeout: timeout}
+	return &http.Client{Timeout: timeout, CheckRedirect: sameOriginRedirect}
+}
+
+// maxRedirects bounds the redirects followed within the configured origin.
+const maxRedirects = 10
+
+// sameOriginRedirect follows redirects only within the configured scheme and
+// host: a redirect elsewhere would resend the secret_id body or the
+// X-Vault-Token header to another server, or downgrade to http.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	origin := via[0].URL
+	if req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host {
+		return errors.New("refusing a redirect to another scheme or host")
+	}
+	return nil
 }
 
 func (c Client) url(path string) string {

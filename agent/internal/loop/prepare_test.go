@@ -337,3 +337,23 @@ func TestLoop_shutdown_reportsStatusEvenIfLogFlushHangs(t *testing.T) {
 		t.Fatalf("shutdown took %v, want about the shutdown budget", d)
 	}
 }
+
+func TestLoop_tokenEchoedByPlaybook_isRedactedInJobLog(t *testing.T) {
+	v := newFakeVault(t)
+	run := func(ctx context.Context, s runner.RunSpec, logf func(string)) (runner.Result, error) {
+		tok, _ := envValue(s.Env, "VAULT_TOKEN")
+		logf("debug: VAULT_TOKEN=" + tok + " (again: " + tok + ")")
+		return runner.Success, nil
+	}
+	f := newFakeHelios(t, api.Job{JobID: 15, EnvironmentName: "env-a", CommitSha: goodSha})
+	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
+	waitFor(t, "SUCCESS", hasStatus(f, "15:DEPLOYMENT_SUCCESS"))
+	_, issued, _ := v.snapshot()
+	lines := f.allLogLines(15)
+	if len(issued) != 1 || strings.Contains(strings.Join(lines, "\n"), issued[0]) {
+		t.Fatalf("token %q leaked into the job log: %q", issued, lines)
+	}
+	if !containsLine(lines, "debug: VAULT_TOKEN=[redacted] (again: [redacted])") {
+		t.Fatalf("expected the echoed token to be redacted, got %q", lines)
+	}
+}

@@ -318,3 +318,18 @@ while true; do sleep 0.05; done
 		t.Fatalf("res=%v", res)
 	}
 }
+
+func TestRun_stripsControlCharactersButKeepsTabs(t *testing.T) {
+	installFake(t, `printf 'a\000b\tc\033[0m\r\n'
+printf 'bell\007end\n'
+`)
+	var c collector
+	if res, err := Run(context.Background(), spec(t, 10*time.Second), c.logf); res != Success {
+		t.Fatalf("Run = %v, %v", res, err)
+	}
+	got := c.snapshot()
+	want := []string{"ab\tc[0m", "bellend"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("lines = %q, want %q", got, want)
+	}
+}

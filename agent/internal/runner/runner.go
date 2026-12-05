@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -198,7 +199,7 @@ func readLines(r io.Reader, logf func(string)) {
 		if n := len(s); n > 0 && s[n-1] == '\r' {
 			s = s[:n-1]
 		}
-		out := string(s)
+		out := stripControl(string(s))
 		if truncated {
 			out += truncatedSuffix
 		}
@@ -235,6 +236,25 @@ func readLines(r io.Reader, logf func(string)) {
 			return
 		}
 	}
+}
+
+// stripControl removes ASCII control characters except tab. Helios cannot
+// store NUL, and the others (escape sequences, carriage returns, bells)
+// only garble the log.
+func stripControl(s string) string {
+	if strings.IndexFunc(s, isStrippedControl) < 0 {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if isStrippedControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func isStrippedControl(r rune) bool {
+	return (r < 0x20 && r != '\t') || r == 0x7f
 }
 
 // cutPoint returns the largest n <= max such that b[:n] does not end inside

@@ -8,10 +8,12 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"helios-agent/internal/api"
@@ -217,6 +219,9 @@ type prepared struct {
 	env []string
 	// release revokes the Vault token; it is safe to call when there is none.
 	release func()
+	// token is the Vault token ("" without one). Playbook output is redacted
+	// with it before it enters the log buffer.
+	token string
 }
 
 // prepare updates the deployment repository and, if a vault section is
@@ -257,7 +262,7 @@ func (l *agentLoop) prepare(ctx context.Context, jobID int64, buf *runner.LogBuf
 		}
 		buf.Add("[helios-agent] Vault token revoked")
 	}
-	return prepared{env: []string{"VAULT_ADDR=" + vc.Address, "VAULT_TOKEN=" + token}, release: release}, nil
+	return prepared{env: []string{"VAULT_ADDR=" + vc.Address, "VAULT_TOKEN=" + token}, release: release, token: token}, nil
 }
 
 func (l *agentLoop) reject(ctx context.Context, jobID int64, buf *runner.LogBuffer, reason string) {
@@ -292,8 +297,13 @@ func (l *agentLoop) execute(ctx context.Context, job api.Job, env config.EnvConf
 	ticker := l.opts.Clock.NewTicker(l.opts.LogInterval) // before the run starts, so no tick is missed
 	defer ticker.Stop()
 	lastSend := l.opts.Clock.Now()
+	logf := buf.Add
+	if prep.token != "" {
+		// A playbook may echo its environment; the token must never reach Helios.
+		logf = func(line string) { buf.Add(strings.ReplaceAll(line, prep.token, "[redacted]")) }
+	}
 	go func() {
-		res, err := l.opts.Run(runCtx, spec, buf.Add)
+		res, err := l.opts.Run(runCtx, spec, logf)
 		done <- outcome{res, err}
 	}()
 
@@ -400,22 +410,44 @@ func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBu
 	}
 }
 
+// maxFinalLogFailures is how many times Helios may answer the remaining log
+// with a server error before finish discards it to report the status.
+const maxFinalLogFailures = 5
+
 // finish sends the remaining log and then the terminal status, retrying
 // network errors and 5xx with back-off until they are delivered. Logs must
 // arrive first: Helios ignores log lines for a job that is no longer running.
+// A log that Helios keeps answering with a server error is discarded after
+// maxFinalLogFailures attempts, so it cannot hold back the status.
 func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuffer, status string) {
 	if ctx.Err() != nil {
 		l.finishOnShutdown(jobID, buf, status)
 		return
 	}
-	var backoff time.Duration
+	var (
+		backoff     time.Duration
+		logFailures int
+	)
 	for {
 		_, _, err := l.sendLogs(ctx, jobID, buf, false)
-		if err != nil && !api.Retryable(err) && ctx.Err() == nil {
+		var se *api.StatusError
+		switch {
+		case err == nil || ctx.Err() != nil:
+		case !api.Retryable(err):
 			l.logf("job %d: Helios rejected the log (%v); discarding the remaining log", jobID, err)
-			for buf.Take(runner.MaxBatchBytes) != nil {
-			}
+			discard(buf)
 			err = nil
+		case errors.As(err, &se):
+			// Helios was reached but failed to store the log.
+			if logFailures++; logFailures >= maxFinalLogFailures {
+				n := discard(buf)
+				l.logf("job %d: Helios failed to store the log %d times (%v); discarding %d remaining lines",
+					jobID, logFailures, err, n)
+				// One attempt to leave a trace in the job log; its outcome does not matter.
+				_, _ = l.client.PostLog(ctx, jobID, []string{fmt.Sprintf(
+					"[helios-agent] %d log lines were discarded because Helios failed to store them", n)})
+				err = nil
+			}
 		}
 		if err == nil {
 			var done bool
@@ -439,6 +471,15 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 			return
 		}
 	}
+}
+
+// discard empties the buffer and returns how many lines it held.
+func discard(buf *runner.LogBuffer) int {
+	n := 0
+	for batch := buf.Take(runner.MaxBatchBytes); batch != nil; batch = buf.Take(runner.MaxBatchBytes) {
+		n += len(batch)
+	}
+	return n
 }
 
 // finishOnShutdown reports a job while the agent shuts down, within

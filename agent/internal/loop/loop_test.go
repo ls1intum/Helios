@@ -672,3 +672,55 @@ func (c *fakeClock) Advance(d time.Duration) {
 		}
 	}
 }
+
+func TestLoop_logFailingForever_stillReportsTerminalStatus(t *testing.T) {
+	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		logf("a line Helios cannot store")
+		return runner.Success, nil
+	}
+	f := newFakeHelios(t, api.Job{JobID: 12, EnvironmentName: "env-a", CommitSha: goodSha})
+	for i := 0; i < 1000; i++ {
+		f.failLog = append(f.failLog, "500")
+	}
+	start(t, testConfig(t), f, fastOptions(run))
+	waitFor(t, "SUCCESS despite a log Helios keeps failing on", hasStatus(f, "12:DEPLOYMENT_SUCCESS"))
+}
+
+func TestLoop_logFailingForAWhile_isStillDeliveredBeforeStatus(t *testing.T) {
+	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		logf("kept line")
+		return runner.Success, nil
+	}
+	f := newFakeHelios(t, api.Job{JobID: 13, EnvironmentName: "env-a", CommitSha: goodSha})
+	f.failLog = []string{"500", "503", "500"}
+	start(t, testConfig(t), f, fastOptions(run))
+	waitFor(t, "SUCCESS", hasStatus(f, "13:DEPLOYMENT_SUCCESS"))
+	if !containsLine(f.allLogLines(13), "kept line") {
+		t.Fatalf("log lost after a few 5xx: %q", f.allLogLines(13))
+	}
+}
+
+func TestLoop_cancelForJobFinishedInHelios_stopsAndAccepts409(t *testing.T) {
+	stopped := make(chan struct{})
+	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		logf("working")
+		<-ctx.Done()
+		close(stopped)
+		return runner.Cancelled, ctx.Err()
+	}
+	f := newFakeHelios(t, api.Job{JobID: 14, EnvironmentName: "env-a", CommitSha: goodSha})
+	// Helios already failed the job (silence timeout): it asks the agent to stop and refuses
+	// the CANCELLED report with 409.
+	f.cancelRequested.Store(true)
+	f.failStatus = []string{"409"}
+	start(t, testConfig(t), f, fastOptions(run))
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("playbook was not stopped")
+	}
+	waitFor(t, "polling again after the 409", func() bool {
+		_, _, _, polls, attempts := f.snapshot()
+		return attempts == 1 && polls >= 3
+	})
+}

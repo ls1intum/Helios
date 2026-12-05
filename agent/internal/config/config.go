@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -138,8 +139,8 @@ func (fc fileConfig) validate() (Config, error) {
 
 	if cfg.HeliosURL == "" {
 		fail("helios_url is required")
-	} else if u, err := url.Parse(cfg.HeliosURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		fail("helios_url must be an http(s) URL, got %q", cfg.HeliosURL)
+	} else if !isSecureURL(cfg.HeliosURL) {
+		fail("helios_url must be an https URL (http only for localhost), got %q", cfg.HeliosURL)
 	}
 	if cfg.TokenFile == "" {
 		fail("token_file is required")
@@ -179,8 +180,8 @@ func (fc fileConfig) validate() (Config, error) {
 		}
 		if v.Address == "" {
 			fail("vault.address is required in the vault section")
-		} else if u, err := url.Parse(v.Address); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			fail("vault.address must be an http(s) URL, got %q", v.Address)
+		} else if !isSecureURL(v.Address) {
+			fail("vault.address must be an https URL (http only for localhost), got %q", v.Address)
 		}
 		if v.RoleIDFile == "" {
 			fail("vault.role_id_file is required in the vault section")
@@ -222,6 +223,28 @@ func (fc fileConfig) validate() (Config, error) {
 		return Config{}, errors.Join(errs...)
 	}
 	return cfg, nil
+}
+
+// isSecureURL accepts https URLs, and http URLs whose host is a loopback
+// address or localhost: the agent token, the AppRole secret_id and Vault
+// tokens must never travel unencrypted over a network.
+func isSecureURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		if host == "localhost" {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	}
+	return false
 }
 
 // checkInsideRepo rejects empty and absolute paths and paths that leave the
