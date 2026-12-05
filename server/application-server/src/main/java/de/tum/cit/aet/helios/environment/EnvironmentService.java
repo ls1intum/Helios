@@ -609,6 +609,9 @@ public class EnvironmentService {
                                     "Workflow not found with ID: " + workflowId));
                 environment.setDeploymentWorkflow(wf);
               }
+              if (environmentDto.deploymentMethod() != null) {
+                environment.setDeploymentMethod(environmentDto.deploymentMethod());
+              }
               updateRequiredPreDeploymentWorkflows(environment, environmentDto);
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());

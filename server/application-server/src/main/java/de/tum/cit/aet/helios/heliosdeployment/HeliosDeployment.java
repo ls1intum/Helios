@@ -1,5 +1,6 @@
 package de.tum.cit.aet.helios.heliosdeployment;
 
+import de.tum.cit.aet.helios.agent.Agent;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
@@ -122,6 +123,15 @@ public class HeliosDeployment {
 
   @Column(name = "auto_approval_at")
   private OffsetDateTime autoApprovalAt;
+
+  /** The agent executing this deployment, if the environment uses the AGENT method. */
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "agent_id")
+  @ToString.Exclude
+  private Agent agent;
+
+  @Column(name = "cancel_requested", nullable = false)
+  private boolean cancelRequested = false;
 
   // Enum to represent deployment status
   public enum Status {

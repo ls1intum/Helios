@@ -155,6 +155,18 @@ public class Environment extends RepositoryFilterEntity {
     PRODUCTION
   }
 
+  @Column(name = "deployment_method", nullable = false, length = 20)
+  @Enumerated(EnumType.STRING)
+  private DeploymentMethod deploymentMethod = DeploymentMethod.GITHUB;
+
+  /** How deployments to this environment are executed. */
+  public enum DeploymentMethod {
+    /** GitHub workflow plus gateway (UI label "GitHub + Gateway"). */
+    GITHUB,
+    /** Helios Runner agent (UI label "Helios Runner"). */
+    AGENT
+  }
+
   @ManyToOne(fetch = FetchType.EAGER)
   @JoinColumn(name = "deployment_workflow_id")
   private Workflow deploymentWorkflow;

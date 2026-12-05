@@ -48,7 +48,9 @@ public record EnvironmentDto(
     Long lockExpirationThreshold,
     Long lockReservationThreshold,
     OffsetDateTime lockWillExpireAt,
-    OffsetDateTime lockReservationWillExpireAt) {
+    OffsetDateTime lockReservationWillExpireAt,
+    Environment.DeploymentMethod deploymentMethod,
+    Boolean agentOnline) {
 
   public static record EnvironmentStatusDto(
       @NonNull Long id,
@@ -203,7 +205,9 @@ public record EnvironmentDto(
         environment.getLockExpirationThreshold(),
         environment.getLockReservationThreshold(),
         environment.getLockWillExpireAt(),
-        environment.getLockReservationExpiresAt());
+        environment.getLockReservationExpiresAt(),
+        environment.getDeploymentMethod(),
+        null);
   }
 
   /** Overload if you just want to create an EnvironmentDto with no "latestDeployment" info. */
