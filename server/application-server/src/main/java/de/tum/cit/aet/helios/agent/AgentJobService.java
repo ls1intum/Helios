@@ -66,8 +66,19 @@ public class AgentJobService {
                   deployment.getId(),
                   deployment.getEnvironment().getName(),
                   deployment.getSha(),
-                  deployment.getUser());
+                  requesterOf(deployment));
             });
+  }
+
+  /**
+   * The requester's GitHub login. {@code HeliosDeployment.user} holds the identity provider's
+   * subject id, which is meaningless to an operator, so it is only a fallback for rows without a
+   * creator.
+   */
+  private static String requesterOf(HeliosDeployment deployment) {
+    return deployment.getCreator() != null && deployment.getCreator().getLogin() != null
+        ? deployment.getCreator().getLogin()
+        : deployment.getUser();
   }
 
   /** Records the terminal status of a job owned by {@code agent}. */

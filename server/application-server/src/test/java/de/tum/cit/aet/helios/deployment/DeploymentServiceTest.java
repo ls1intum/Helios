@@ -13,6 +13,8 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import de.tum.cit.aet.helios.agent.Agent;
+import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.branch.BranchService;
 import de.tum.cit.aet.helios.environment.Environment;
@@ -47,6 +49,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
 public class DeploymentServiceTest {
@@ -65,6 +69,7 @@ public class DeploymentServiceTest {
   @Mock private GitRepoRepository gitRepoRepository;
   @Mock private HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   @Mock private WorkflowRunRepository workflowRunRepository;
+  @Mock private AgentRepository agentRepository;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -290,6 +295,127 @@ public class DeploymentServiceTest {
         ArgumentCaptor.forClass(HeliosDeployment.class);
     verify(heliosDeploymentRepository, times(2)).save(deploymentCaptor.capture());
     assertEquals(Long.valueOf(123L), deploymentCaptor.getValue().getWorkflowRunId());
+  }
+
+  // ---- AGENT deployment method ----
+
+  private static final String VALID_SHA = "0123456789abcdef0123456789abcdef01234567";
+
+  private void arrangeAgentEnvironment(boolean withAgent) {
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    when(environmentService.getEnvironmentTypeById(1L))
+        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
+    when(authService.hasRole(anyString())).thenReturn(true);
+    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
+    if (withAgent) {
+      Agent agent = new Agent();
+      agent.setEnabled(true);
+      when(agentRepository.findByEnvironmentId(1L)).thenReturn(List.of(agent));
+    } else {
+      when(agentRepository.findByEnvironmentId(1L)).thenReturn(List.of());
+    }
+  }
+
+  @Test
+  public void deploy_agentMethod_queuesWithoutDispatch() throws Exception {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L)).thenReturn(Optional.empty());
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    ArgumentCaptor<HeliosDeployment> captor = ArgumentCaptor.forClass(HeliosDeployment.class);
+    verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
+    assertEquals(HeliosDeployment.Status.QUEUED, captor.getValue().getStatus());
+    assertEquals(VALID_SHA, captor.getValue().getSha());
+    verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+  }
+
+  @Test
+  public void deploy_agentMethod_withReviewers_isWaiting() throws Exception {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L))
+        .thenReturn(
+            Optional.of(
+                new EnvironmentService.ReviewerResolution(
+                    false, java.util.Set.of("alice"), java.util.Set.of())));
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    ArgumentCaptor<HeliosDeployment> captor = ArgumentCaptor.forClass(HeliosDeployment.class);
+    verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
+    assertEquals(HeliosDeployment.Status.WAITING, captor.getValue().getStatus());
+    verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+  }
+
+  @Test
+  public void deploy_noAgentAssigned_returnsConflict() throws Exception {
+    arrangeAgentEnvironment(false);
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    assertTrue(ex.getReason().contains("No agent is assigned to this environment"));
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
+    verify(heliosDeploymentRepository, never()).save(any());
+  }
+
+  @Test
+  public void deploy_onlyDisabledAgent_returnsConflictAndDoesNotLock() throws Exception {
+    arrangeAgentEnvironment(false);
+    environment.setType(Environment.Type.TEST);
+    Agent disabled = new Agent();
+    disabled.setEnabled(false);
+    when(agentRepository.findByEnvironmentId(1L)).thenReturn(List.of(disabled));
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  public void deploy_agentMethod_rejectsMalformedSha() throws Exception {
+    arrangeAgentEnvironment(true);
+    environment.setType(Environment.Type.TEST);
+
+    for (String badSha : List.of("main", "ABCDEF0123456789abcdef0123456789abcdef01", "abc123")) {
+      ResponseStatusException ex =
+          assertThrows(
+              ResponseStatusException.class,
+              () -> deploymentService.deployToEnvironment(new DeployRequest(1L, "main", badSha)));
+      assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
+  public void deploy_githubMethod_stillDispatches() throws Exception {
+    Workflow wf = new Workflow();
+    wf.setId(1L);
+    wf.setFileNameWithExtension("deploy.yml");
+    environment.setDeploymentWorkflow(wf);
+    when(environmentService.getEnvironmentTypeById(1L))
+        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
+    when(authService.hasRole(anyString())).thenReturn(true);
+    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", "sha"));
+
+    verify(gitHubService).dispatchWorkflow(eq("owner/repo"), eq("deploy.yml"), eq("main"), any());
+    verify(agentRepository, never()).findByEnvironmentId(any());
   }
 
   @Test

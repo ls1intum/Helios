@@ -109,16 +109,19 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
           + "JOIN FETCH e.repository r "
           + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
           + "AND hd.statusUpdatedAt < :threshold "
-          + "AND hd.workflowRunId IS NOT NULL")
+          + "AND hd.workflowRunId IS NOT NULL "
+          + "AND e.deploymentMethod <> 'AGENT'")
   List<HeliosDeployment> findStuckDeploymentsWithWorkflowRunId(
       @Param("threshold") OffsetDateTime threshold);
 
   @Query(
       "SELECT hd FROM HeliosDeployment hd "
+          + "JOIN hd.environment e "
           + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
           + "AND hd.statusUpdatedAt < :threshold "
           + "AND hd.deploymentId IS NULL "
-          + "AND hd.workflowRunId IS NULL")
+          + "AND hd.workflowRunId IS NULL "
+          + "AND e.deploymentMethod <> 'AGENT'")
   List<HeliosDeployment> findStuckDeploymentsWithoutDeploymentIdAndWorkflowRunIdIsNull(
       @Param("threshold") OffsetDateTime threshold);
 

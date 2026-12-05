@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import de.tum.cit.aet.helios.agent.Agent;
+import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
@@ -31,16 +33,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 @Log4j2
 @Service
 @RequiredArgsConstructor
 public class DeploymentService {
+
+  private static final Pattern COMMIT_SHA_PATTERN = Pattern.compile("^[0-9a-f]{40}$");
 
   private static final String COMPLETED_WORKFLOW_RUN_CANCELLATION_MESSAGE =
       "cannot cancel a workflow run that is completed";
@@ -56,6 +63,7 @@ public class DeploymentService {
   private final GitRepoRepository gitRepoRepository;
   private final HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   private final WorkflowRunRepository workflowRunRepository;
+  private final AgentRepository agentRepository;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -110,7 +118,18 @@ public class DeploymentService {
     validateDeployRequest(deployRequest);
     validateEnvironmentAndPermissions(deployRequest.environmentId());
 
-    Environment environment = lockEnvironment(deployRequest.environmentId());
+    Environment environment = loadEnvironment(deployRequest.environmentId());
+    boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
+    if (agentMethod) {
+      // Refuse before locking so a rejected request never leaves the environment locked.
+      validateAgentDeployRequest(environment, deployRequest);
+    }
+
+    environment = lockEnvironment(environment);
+    if (agentMethod) {
+      queueAgentDeployment(environment, deployRequest);
+      return;
+    }
     Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
 
     if (deploymentWorkflow == null) {
@@ -125,7 +144,8 @@ public class DeploymentService {
             deployRequest.commitSha());
 
     HeliosDeployment heliosDeployment =
-        createHeliosDeployment(environment, deployRequest, optionalPullRequest);
+        createHeliosDeployment(
+            environment, deployRequest, optionalPullRequest, HeliosDeployment.Status.WAITING);
     Map<String, Object> workflowParams = createWorkflowParams(deployRequest, environment);
 
     dispatchWorkflow(
@@ -149,18 +169,48 @@ public class DeploymentService {
     }
   }
 
-  private Environment lockEnvironment(Long environmentId) {
-    // First, get the environment
-    Environment environment =
-        environmentRepository
-            .findById(environmentId)
-            .orElseThrow(() -> new DeploymentException("Environment not found"));
+  private Environment loadEnvironment(Long environmentId) {
+    return environmentRepository
+        .findById(environmentId)
+        .orElseThrow(() -> new DeploymentException("Environment not found"));
+  }
 
+  private void validateAgentDeployRequest(Environment environment, DeployRequest deployRequest) {
+    boolean hasEnabledAgent =
+        agentRepository.findByEnvironmentId(environment.getId()).stream()
+            .anyMatch(Agent::isEnabled);
+    if (!hasEnabledAgent) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "No agent is assigned to this environment");
+    }
+    if (!COMMIT_SHA_PATTERN.matcher(deployRequest.commitSha()).matches()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
+    }
+  }
+
+  private void queueAgentDeployment(Environment environment, DeployRequest deployRequest) {
+    Optional<PullRequest> optionalPullRequest =
+        pullRequestRepository.findOpenPrByBranchNameOrSha(
+            RepositoryContext.getRepositoryId(),
+            deployRequest.branchName(),
+            deployRequest.commitSha());
+
+    // Agents claim QUEUED only; WAITING holds the job until it is approved (reviewers required).
+    HeliosDeployment.Status initialStatus =
+        environmentService.resolveReviewers(environment.getId()).isPresent()
+            ? HeliosDeployment.Status.WAITING
+            : HeliosDeployment.Status.QUEUED;
+    createHeliosDeployment(environment, deployRequest, optionalPullRequest, initialStatus);
+    environmentService.markStatusAsChanged(environment);
+  }
+
+  private Environment lockEnvironment(Environment environment) {
     // Only attempt to lock if it's a test environment
     if (environment.getType() == Environment.Type.TEST) {
       environment =
           this.environmentService
-              .lockEnvironment(environmentId)
+              .lockEnvironment(environment.getId())
               .orElseThrow(() -> new DeploymentException("Environment was already locked"));
     }
 
@@ -174,11 +224,12 @@ public class DeploymentService {
   private HeliosDeployment createHeliosDeployment(
       Environment environment,
       DeployRequest deployRequest,
-      Optional<PullRequest> optionalPullRequest) {
+      Optional<PullRequest> optionalPullRequest,
+      HeliosDeployment.Status initialStatus) {
     HeliosDeployment heliosDeployment = new HeliosDeployment();
     heliosDeployment.setEnvironment(environment);
     heliosDeployment.setUser(authService.getUserId());
-    heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
+    heliosDeployment.setStatus(initialStatus);
     heliosDeployment.setBranchName(this.getDeploymentWorkflowBranch(environment, deployRequest));
     heliosDeployment.setSourceBranchName(deployRequest.branchName());
     heliosDeployment.setSha(deployRequest.commitSha());
