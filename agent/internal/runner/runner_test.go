@@ -111,6 +111,40 @@ func TestRun_passesExtraEnv(t *testing.T) {
 	}
 }
 
+func TestRun_tokenInEnvNotInArgv(t *testing.T) {
+	const token = "hvs.secret-token-for-test"
+	installFake(t, `for a in "$@"; do echo "arg=$a"; done
+echo "token=$VAULT_TOKEN"
+echo "addr=$VAULT_ADDR"
+`)
+	s := spec(t, 10*time.Second)
+	s.Env = []string{"VAULT_ADDR=https://vault.example", "VAULT_TOKEN=" + token}
+	var c collector
+	if res, err := Run(context.Background(), s, c.logf); err != nil || res != Success {
+		t.Fatalf("res=%v err=%v", res, err)
+	}
+	got := c.snapshot()
+	sawToken, sawAddr := false, false
+	for _, l := range got {
+		switch {
+		case strings.HasPrefix(l, "arg=") && strings.Contains(l, token):
+			t.Fatalf("token on the command line: %q", l)
+		case l == "token="+token:
+			sawToken = true
+		case l == "addr=https://vault.example":
+			sawAddr = true
+		}
+	}
+	if !sawToken || !sawAddr {
+		t.Fatalf("VAULT_TOKEN/VAULT_ADDR not in the process environment: %q", got)
+	}
+	for _, a := range s.Args() {
+		if strings.Contains(a, token) {
+			t.Fatalf("token in Args(): %q", s.Args())
+		}
+	}
+}
+
 func TestRun_streamsOutputLines(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "continue")
 	installFake(t, `echo first

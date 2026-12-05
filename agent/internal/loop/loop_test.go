@@ -49,13 +49,16 @@ type fakeHelios struct {
 	pollCode   int // if non-zero, every poll answers this code
 
 	cancelRequested atomic.Bool
+	hangLog         atomic.Bool // log requests hang until the client gives up
+	hangDone        chan struct{}
 	pollWhileBusy   func() bool // returns true if a poll arrived while a job was running
 }
 
 func newFakeHelios(t *testing.T, jobs ...api.Job) *fakeHelios {
-	f := &fakeHelios{t: t, jobs: jobs}
+	f := &fakeHelios{t: t, jobs: jobs, hangDone: make(chan struct{})}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.handle))
 	t.Cleanup(f.srv.Close)
+	t.Cleanup(func() { close(f.hangDone) }) // runs before Close: release hanging handlers
 	return f
 }
 
@@ -83,6 +86,13 @@ func (f *fakeHelios) fail(w http.ResponseWriter, how string) {
 func (f *fakeHelios) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer agt-1-secret" {
 		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if f.hangLog.Load() && strings.HasSuffix(r.URL.Path, "/log") {
+		select {
+		case <-r.Context().Done():
+		case <-f.hangDone:
+		}
 		return
 	}
 	f.mu.Lock()
@@ -187,9 +197,15 @@ func testConfig(t *testing.T) config.Config {
 	}
 }
 
+// testRevision is what the fake repository update reports.
+const testRevision = "fedcba9876543210fedcba9876543210fedcba98"
+
+func fakeUpdate(ctx context.Context, dir, branch string) (string, error) { return testRevision, nil }
+
 func fastOptions(run RunFunc) Options {
 	return Options{
 		Run:               run,
+		UpdateRepo:        fakeUpdate,
 		LogInterval:       5 * time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		MinBackoff:        5 * time.Millisecond,

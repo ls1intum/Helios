@@ -1,6 +1,7 @@
 // Package loop is the agent's main loop: poll Helios for a job, validate it
-// against the allow-list, run it, stream its log, honour cancellation and
-// report the terminal status. Jobs run strictly one after another and no
+// against the allow-list, update the deployment repository, obtain a Vault
+// token, run the playbook, stream its log, honour cancellation, revoke the
+// token and report the terminal status. Jobs run strictly one after another and no
 // polling happens while a job runs; the log, heartbeat and status calls are
 // the agent's contact with Helios meanwhile.
 package loop
@@ -15,7 +16,9 @@ import (
 
 	"helios-agent/internal/api"
 	"helios-agent/internal/config"
+	"helios-agent/internal/playbooks"
 	"helios-agent/internal/runner"
+	"helios-agent/internal/vault"
 )
 
 // Defaults for Options.
@@ -26,6 +29,10 @@ const (
 	DefaultMaxBackoff        = time.Minute
 	DefaultShutdownTimeout   = 5 * time.Second
 )
+
+// revokeTimeout bounds revoking the Vault token. Revoking uses its own
+// context, so it also happens after a cancel, a timeout or on shutdown.
+const revokeTimeout = 5 * time.Second
 
 var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
@@ -38,6 +45,10 @@ type Client interface {
 
 // RunFunc runs one job; runner.Run in production.
 type RunFunc func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error)
+
+// UpdateFunc brings the deployment repository clone up to date and returns
+// its revision; playbooks.Update in production.
+type UpdateFunc func(ctx context.Context, dir, branch string) (revision string, err error)
 
 // Clock abstracts time so tests can drive the log and heartbeat schedule.
 type Clock interface {
@@ -55,19 +66,23 @@ type Ticker interface {
 // Options tune the loop; zero values select the defaults.
 type Options struct {
 	Run               RunFunc
+	UpdateRepo        UpdateFunc
 	Clock             Clock
 	LogInterval       time.Duration // how often buffered log lines are sent
 	HeartbeatInterval time.Duration // empty log request after this much silence
 	MinBackoff        time.Duration // first retry delay after a failed call
 	MaxBackoff        time.Duration // retry delay cap
 	MaxBufferBytes    int           // log lines kept while Helios is unreachable
-	ShutdownTimeout   time.Duration // time to report a job interrupted by shutdown
+	ShutdownTimeout   time.Duration // time to report a job interrupted by shutdown (at most half for the log)
 	Logger            *log.Logger
 }
 
 func (o Options) withDefaults() Options {
 	if o.Run == nil {
 		o.Run = runner.Run
+	}
+	if o.UpdateRepo == nil {
+		o.UpdateRepo = playbooks.Update
 	}
 	if o.Clock == nil {
 		o.Clock = realClock{}
@@ -180,8 +195,69 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 		return
 	}
 
-	status := l.execute(ctx, job, env, buf)
+	buf.Add(fmt.Sprintf("[helios-agent] deploying commit %s to %s: playbook %s, inventory %s, group %s, timeout %v",
+		job.CommitSha, job.EnvironmentName, env.Playbook, l.cfg.AnsibleInventory, env.InventoryGroup, env.Timeout))
+	prep, err := l.prepare(ctx, job.JobID, buf)
+	if err != nil {
+		msg := err.Error() + "; nothing was executed"
+		l.logf("job %d: %s", job.JobID, msg)
+		buf.Add("[helios-agent] " + msg)
+		buf.Add(fmt.Sprintf("[helios-agent] finished: %s", api.StatusFailed))
+		l.finish(ctx, job.JobID, buf, api.StatusFailed)
+		return
+	}
+	status := l.execute(ctx, job, env, buf, prep)
 	l.finish(ctx, job.JobID, buf, status)
+}
+
+// prepared is the outcome of the prepare step.
+type prepared struct {
+	// env is appended to the playbook's process environment (VAULT_ADDR and
+	// VAULT_TOKEN, or nothing without a vault section). Never logged.
+	env []string
+	// release revokes the Vault token; it is safe to call when there is none.
+	release func()
+}
+
+// prepare updates the deployment repository and, if a vault section is
+// configured, obtains a Vault token. An error names the failed step; it never
+// contains the token.
+func (l *agentLoop) prepare(ctx context.Context, jobID int64, buf *runner.LogBuffer) (prepared, error) {
+	none := prepared{release: func() {}}
+	repo := l.cfg.DeploymentRepository
+	buf.Add(fmt.Sprintf("[helios-agent] updating deployment repository %s (branch %s)", repo.Dir, repo.Branch))
+	rev, err := l.opts.UpdateRepo(ctx, repo.Dir, repo.Branch)
+	if err != nil {
+		return none, fmt.Errorf("updating the deployment repository failed: %v", err)
+	}
+	buf.Add("[helios-agent] deployment repository at " + rev)
+	l.logf("job %d: deployment repository at %s", jobID, rev)
+
+	if l.cfg.Vault == nil {
+		return none, nil
+	}
+	vc := vault.Client{Address: l.cfg.Vault.Address, RoleIDFile: l.cfg.Vault.RoleIDFile, SecretIDFile: l.cfg.Vault.SecretIDFile}
+	token, err := vc.Login(ctx)
+	if err != nil {
+		return none, fmt.Errorf("Vault login failed: %v", err)
+	}
+	buf.Add("[helios-agent] obtained a short-lived Vault token")
+	revoked := false
+	release := func() {
+		if revoked {
+			return
+		}
+		revoked = true
+		rctx, cancel := context.WithTimeout(context.Background(), revokeTimeout)
+		defer cancel()
+		if err := vc.Revoke(rctx, token); err != nil {
+			l.logf("job %d: revoking the Vault token failed: %v; it expires with its TTL", jobID, err)
+			buf.Add(fmt.Sprintf("[helios-agent] revoking the Vault token failed: %v; it expires with its TTL", err))
+			return
+		}
+		buf.Add("[helios-agent] Vault token revoked")
+	}
+	return prepared{env: []string{"VAULT_ADDR=" + vc.Address, "VAULT_TOKEN=" + token}, release: release}, nil
 }
 
 func (l *agentLoop) reject(ctx context.Context, jobID int64, buf *runner.LogBuffer, reason string) {
@@ -193,16 +269,17 @@ func (l *agentLoop) reject(ctx context.Context, jobID int64, buf *runner.LogBuff
 
 // execute runs the playbook while sending log batches and heartbeats, and
 // returns the terminal status to report.
-func (l *agentLoop) execute(ctx context.Context, job api.Job, env config.EnvConfig, buf *runner.LogBuffer) string {
+func (l *agentLoop) execute(ctx context.Context, job api.Job, env config.EnvConfig, buf *runner.LogBuffer, prep prepared) string {
+	// Revoke the token as soon as the run ends, whatever the outcome.
+	defer prep.release()
 	spec := runner.RunSpec{
 		EnvironmentName: job.EnvironmentName,
 		CommitSha:       job.CommitSha,
 		RepoDir:         l.cfg.DeploymentRepository.Dir,
 		Inventory:       l.cfg.AnsibleInventory,
 		Environment:     env,
+		Env:             prep.env,
 	}
-	buf.Add(fmt.Sprintf("[helios-agent] deploying commit %s to %s: playbook %s, inventory %s, group %s, timeout %v",
-		job.CommitSha, job.EnvironmentName, env.Playbook, l.cfg.AnsibleInventory, env.InventoryGroup, env.Timeout))
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
@@ -263,6 +340,8 @@ wait:
 			}
 		}
 	}
+
+	prep.release()
 
 	var status string
 	switch {
@@ -325,51 +404,94 @@ func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBu
 // network errors and 5xx with back-off until they are delivered. Logs must
 // arrive first: Helios ignores log lines for a job that is no longer running.
 func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuffer, status string) {
-	sendCtx := ctx
 	if ctx.Err() != nil {
-		// Shutting down: one bounded attempt so Helios does not have to wait
-		// for the silence timeout.
-		var cancel context.CancelFunc
-		sendCtx, cancel = context.WithTimeout(context.Background(), l.opts.ShutdownTimeout)
-		defer cancel()
+		l.finishOnShutdown(jobID, buf, status)
+		return
 	}
 	var backoff time.Duration
 	for {
-		_, _, err := l.sendLogs(sendCtx, jobID, buf, false)
-		if err != nil && !api.Retryable(err) && sendCtx.Err() == nil {
+		_, _, err := l.sendLogs(ctx, jobID, buf, false)
+		if err != nil && !api.Retryable(err) && ctx.Err() == nil {
 			l.logf("job %d: Helios rejected the log (%v); discarding the remaining log", jobID, err)
 			for buf.Take(runner.MaxBatchBytes) != nil {
 			}
 			err = nil
 		}
 		if err == nil {
-			_, err = l.client.PostStatus(sendCtx, jobID, status)
-			switch {
-			case err == nil:
-				l.logf("job %d: reported %s", jobID, status)
-				return
-			case api.IsStatus(err, http.StatusConflict):
-				l.logf("job %d: Helios already finalized the job with a different status (HTTP 409); not reporting %s", jobID, status)
-				return
-			case api.IsStatus(err, http.StatusNotFound):
-				l.logf("job %d: Helios says the job does not belong to this agent (HTTP 404); not reporting %s", jobID, status)
-				return
-			case api.IsStatus(err, http.StatusUnauthorized):
-				l.logf("job %d: status rejected with HTTP 401: the agent is disabled or its token is invalid", jobID)
+			var done bool
+			if done, err = l.postStatus(ctx, jobID, status); done {
 				return
 			}
 		}
-		if !api.Retryable(err) || sendCtx.Err() != nil {
+		if !api.Retryable(err) || ctx.Err() != nil {
+			if ctx.Err() != nil {
+				// Shut down while retrying: one last bounded attempt.
+				l.finishOnShutdown(jobID, buf, status)
+				return
+			}
 			l.logf("job %d: giving up reporting %s: %v", jobID, status, err)
 			return
 		}
 		backoff = l.nextBackoff(backoff)
 		l.logf("job %d: Helios unreachable (%v); retrying to report %s in %v", jobID, err, status, backoff)
-		if !l.sleep(sendCtx, backoff) {
+		if !l.sleep(ctx, backoff) {
+			l.finishOnShutdown(jobID, buf, status)
+			return
+		}
+	}
+}
+
+// finishOnShutdown reports a job while the agent shuts down, within
+// ShutdownTimeout so that Helios does not have to wait for the silence
+// timeout. The remaining log gets at most half of the budget: the terminal
+// status matters more and is attempted even if the log could not be sent.
+func (l *agentLoop) finishOnShutdown(jobID int64, buf *runner.LogBuffer, status string) {
+	budget, cancel := context.WithTimeout(context.Background(), l.opts.ShutdownTimeout)
+	defer cancel()
+
+	logCtx, cancelLog := context.WithTimeout(budget, l.opts.ShutdownTimeout/2)
+	_, _, err := l.sendLogs(logCtx, jobID, buf, false)
+	cancelLog()
+	if err != nil {
+		l.logf("job %d: shutting down; could not send the remaining log (%v)", jobID, err)
+	}
+
+	var backoff time.Duration
+	for {
+		done, err := l.postStatus(budget, jobID, status)
+		if done {
+			return
+		}
+		if !api.Retryable(err) || budget.Err() != nil {
+			l.logf("job %d: shutting down before %s could be reported: %v", jobID, status, err)
+			return
+		}
+		backoff = l.nextBackoff(backoff)
+		if !l.sleep(budget, backoff) {
 			l.logf("job %d: shutting down before %s could be reported", jobID, status)
 			return
 		}
 	}
+}
+
+// postStatus sends the terminal status once. done is true when there is
+// nothing more to do: delivered, or answered with a code that will not change
+// on a retry (409, 404, 401).
+func (l *agentLoop) postStatus(ctx context.Context, jobID int64, status string) (done bool, err error) {
+	_, err = l.client.PostStatus(ctx, jobID, status)
+	switch {
+	case err == nil:
+		l.logf("job %d: reported %s", jobID, status)
+	case api.IsStatus(err, http.StatusConflict):
+		l.logf("job %d: Helios already finalized the job with a different status (HTTP 409); not reporting %s", jobID, status)
+	case api.IsStatus(err, http.StatusNotFound):
+		l.logf("job %d: Helios says the job does not belong to this agent (HTTP 404); not reporting %s", jobID, status)
+	case api.IsStatus(err, http.StatusUnauthorized):
+		l.logf("job %d: status rejected with HTTP 401: the agent is disabled or its token is invalid", jobID)
+	default:
+		return false, err
+	}
+	return true, nil
 }
 
 // quote formats untrusted job fields for log lines: quoted, escaped and bounded.

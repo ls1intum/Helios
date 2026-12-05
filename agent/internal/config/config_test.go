@@ -18,6 +18,8 @@ deployment_repository:
 ansible_inventory: hosts
 vault:
   address: https://vault.example
+  role_id_file: /etc/helios-agent/vault-role-id
+  secret_id_file: /etc/helios-agent/vault-secret-id
 environments:
   artemis-test1.artemis.cit.tum.de:
     inventory_group: artemistest1
@@ -68,6 +70,13 @@ func TestLoad_validConfig(t *testing.T) {
 	}
 	if cfg.AnsibleInventory != "hosts" {
 		t.Errorf("AnsibleInventory = %q", cfg.AnsibleInventory)
+	}
+	if cfg.Vault == nil || *cfg.Vault != (Vault{
+		Address:      "https://vault.example",
+		RoleIDFile:   "/etc/helios-agent/vault-role-id",
+		SecretIDFile: "/etc/helios-agent/vault-secret-id",
+	}) {
+		t.Errorf("Vault = %+v", cfg.Vault)
 	}
 	env, ok := cfg.Environments["staging1.artemis.cit.tum.de"]
 	if !ok {
@@ -165,4 +174,59 @@ func TestLoad_missingFile(t *testing.T) {
 	if _, err := Load(filepath.Join(t.TempDir(), "nope.yaml")); err == nil {
 		t.Fatal("expected an error for a missing file")
 	}
+}
+
+const vaultSection = `vault:
+  address: https://vault.example
+  role_id_file: /etc/helios-agent/vault-role-id
+  secret_id_file: /etc/helios-agent/vault-secret-id
+`
+
+func TestLoad_vaultSectionIsOptional(t *testing.T) {
+	cfg, err := Load(writeConfig(t, strings.Replace(validYAML, vaultSection, "", 1)))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Vault != nil {
+		t.Fatalf("Vault = %+v, want nil without a vault section", cfg.Vault)
+	}
+}
+
+func TestLoad_rejectsIncompleteVaultSection(t *testing.T) {
+	for _, tc := range []struct{ drop, want string }{
+		{"  address: https://vault.example\n", "vault.address"},
+		{"  role_id_file: /etc/helios-agent/vault-role-id\n", "vault.role_id_file"},
+		{"  secret_id_file: /etc/helios-agent/vault-secret-id\n", "vault.secret_id_file"},
+	} {
+		mustFail(t, strings.Replace(validYAML, tc.drop, "", 1), tc.want)
+	}
+	mustFail(t, strings.Replace(validYAML, "role_id_file: /etc/helios-agent/vault-role-id", `role_id_file: "  "`, 1), "vault.role_id_file")
+	mustFail(t, strings.Replace(validYAML, vaultSection, "vault:\n", 1), "vault")
+	mustFail(t, strings.Replace(validYAML, vaultSection, "vault: {}\n", 1), "vault.address")
+}
+
+func TestLoad_rejectsNonHTTPVaultAddress(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "address: https://vault.example", "address: vault.example", 1), "vault.address")
+}
+
+func TestLoad_rejectsUnknownKeys(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "poll_interval: 7s", "pol_interval: 7s", 1), "pol_interval")
+	mustFail(t, strings.Replace(validYAML, "  branch: release", "  brnach: release", 1), "brnach")
+	mustFail(t, strings.Replace(validYAML, "    timeout: 20m", "    timeout: 20m\n    timout: 5m", 1), "timout")
+	mustFail(t, strings.Replace(validYAML, "  address: https://vault.example", "  address: https://vault.example\n  token: x", 1), "token")
+}
+
+func TestLoad_shippedExampleIsValid(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "config.example.yaml"))
+	if err != nil {
+		t.Fatalf("config.example.yaml: %v", err)
+	}
+	if cfg.Vault == nil {
+		t.Fatal("config.example.yaml should show the vault section")
+	}
+}
+
+func TestLoad_rejectsBranchWithMetacharacters(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "branch: release", `branch: "main; touch x"`, 1), "deployment_repository.branch")
+	mustFail(t, strings.Replace(validYAML, "branch: release", "branch: -x", 1), "deployment_repository.branch")
 }

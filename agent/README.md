@@ -2,8 +2,10 @@
 
 The deployment agent for the **Helios Runner** deployment method. It runs inside the private
 network, polls Helios for deployment jobs, validates each job against its local allow-list
-(`environments` in `config.yaml`), runs `ansible-playbook` without a shell, streams the output to
-Helios and reports `DEPLOYMENT_SUCCESS`, `FAILED` or `CANCELLED`.
+(`environments` in `config.yaml`), brings its clone of the deployment repository up to date, obtains
+a short-lived Vault token (AppRole, optional), runs `ansible-playbook` without a shell with the token
+only in its process environment, streams the output to Helios, revokes the token and reports
+`DEPLOYMENT_SUCCESS`, `FAILED` or `CANCELLED`.
 
 Installation, configuration and operation are described in the operator guide
 [`docs/admin/agents.rst`](../docs/admin/agents.rst); the design is in
@@ -14,10 +16,12 @@ Installation, configuration and operation are described in the operator guide
 | Path | Purpose |
 |---|---|
 | `cmd/helios-agent` | Start-up, registration on first run, signal handling |
-| `internal/config` | Load and validate `config.yaml` (all paths stay inside the clone) |
+| `internal/config` | Load and validate `config.yaml` (unknown keys rejected, all paths stay inside the clone) |
+| `internal/playbooks` | Update the deployment repository clone with `git` (fetch, detached checkout, revision) |
+| `internal/vault` | AppRole login and `revoke-self` against Vault (standard library only) |
 | `internal/api` | HTTP client for `/api/agent/**` |
 | `internal/runner` | Run `ansible-playbook` in its own process group, stream output, timeout/cancel; bounded log buffer |
-| `internal/loop` | Poll, validate, run serially, log batches and heartbeats, cancel, buffered status re-send |
+| `internal/loop` | Poll, validate, prepare (repository, Vault token), run serially, log batches and heartbeats, cancel, revoke, buffered status re-send |
 | `config.example.yaml` | Annotated example configuration |
 | `packaging/helios-agent.service` | systemd unit |
 
@@ -32,8 +36,10 @@ go test -race ./...
 go run ./cmd/helios-agent -config config.yaml
 ```
 
-Tests use `httptest` as a fake Helios and a fake `ansible-playbook` shell script; no Ansible or
-Helios installation is needed.
+Tests use `httptest` as a fake Helios and a fake Vault, temporary Git repositories (the real `git`
+must be installed) and a fake `ansible-playbook` shell script; no Ansible, Vault or Helios
+installation is needed. `internal/loop/integration_test.go` runs whole jobs through real `git`, the
+real runner, the fake Vault and the fake playbook (success, cancel, timeout, repository failure).
 
 Build the static Linux binaries as CI does:
 

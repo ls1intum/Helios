@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ const DefaultPollInterval = 5 * time.Second
 // DefaultBranch is used when deployment_repository.branch is not set.
 const DefaultBranch = "main"
 
+// branchPattern is the branch syntax the repository update accepts.
+var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+
 // Config is the validated agent configuration.
 type Config struct {
 	HeliosURL            string
@@ -37,6 +41,16 @@ type Config struct {
 	AnsibleInventory string
 	// Environments is the allow-list, keyed by the exact Helios environment name.
 	Environments map[string]EnvConfig
+	// Vault is nil when the config has no vault section; jobs then run
+	// without a Vault token.
+	Vault *Vault
+}
+
+// Vault is the AppRole login used to obtain a short-lived token per job.
+type Vault struct {
+	Address      string
+	RoleIDFile   string
+	SecretIDFile string
 }
 
 // Repository is the local clone of the deployment repository.
@@ -63,9 +77,18 @@ type fileConfig struct {
 		Branch string `yaml:"branch"`
 	} `yaml:"deployment_repository"`
 	AnsibleInventory string                   `yaml:"ansible_inventory"`
+	Vault            *fileVault               `yaml:"vault"`
 	Environments     map[string]fileEnvConfig `yaml:"environments"`
-	// Other top-level keys (for example the vault section documented in the
-	// operator guide) are accepted and ignored here.
+
+	// vaultKeyPresent is true when the document has a top-level vault key,
+	// even with an empty value (which leaves Vault nil).
+	vaultKeyPresent bool
+}
+
+type fileVault struct {
+	Address      string `yaml:"address"`
+	RoleIDFile   string `yaml:"role_id_file"`
+	SecretIDFile string `yaml:"secret_id_file"`
 }
 
 type fileEnvConfig struct {
@@ -82,8 +105,13 @@ func Load(path string) (Config, error) {
 	}
 	var fc fileConfig
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true) // reject unknown and misspelled keys
 	if err := dec.Decode(&fc); err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	var keys map[string]any
+	if err := yaml.Unmarshal(raw, &keys); err == nil {
+		_, fc.vaultKeyPresent = keys["vault"]
 	}
 	cfg, err := fc.validate()
 	if err != nil {
@@ -134,10 +162,35 @@ func (fc fileConfig) validate() (Config, error) {
 		cfg.DeploymentRepository.Branch = DefaultBranch
 	} else if strings.HasPrefix(cfg.DeploymentRepository.Branch, "-") {
 		fail("deployment_repository.branch must not start with '-'")
+	} else if !branchPattern.MatchString(cfg.DeploymentRepository.Branch) {
+		fail("deployment_repository.branch must match %s, got %q", branchPattern, cfg.DeploymentRepository.Branch)
 	}
 
 	if err := checkInsideRepo(cfg.AnsibleInventory); err != nil {
 		fail("ansible_inventory %v", err)
+	}
+
+	switch {
+	case fc.Vault != nil:
+		v := Vault{
+			Address:      strings.TrimRight(strings.TrimSpace(fc.Vault.Address), "/"),
+			RoleIDFile:   strings.TrimSpace(fc.Vault.RoleIDFile),
+			SecretIDFile: strings.TrimSpace(fc.Vault.SecretIDFile),
+		}
+		if v.Address == "" {
+			fail("vault.address is required in the vault section")
+		} else if u, err := url.Parse(v.Address); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			fail("vault.address must be an http(s) URL, got %q", v.Address)
+		}
+		if v.RoleIDFile == "" {
+			fail("vault.role_id_file is required in the vault section")
+		}
+		if v.SecretIDFile == "" {
+			fail("vault.secret_id_file is required in the vault section")
+		}
+		cfg.Vault = &v
+	case fc.vaultKeyPresent:
+		fail("vault section is empty; set vault.address, vault.role_id_file and vault.secret_id_file or remove it")
 	}
 
 	if len(fc.Environments) == 0 {

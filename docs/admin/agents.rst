@@ -106,8 +106,14 @@ every application repository (for Artemis this is the existing ``artemis-ansible
 This way, developers who can push to an application cannot change how it is deployed.
 
 - The agent host keeps a local clone (``deployment_repository.dir``). Before **every** job the agent
-  fetches and checks out the configured branch (detached) and writes the revision to the job log.
-- Clone it with a **read-only deploy key**, one key per agent host. The agent only needs read access.
+  runs ``git fetch --prune origin`` and ``git checkout --force --detach origin/<branch>`` in the
+  clone and writes the revision to the job log (``deployment repository at <revision>``). Local
+  changes in the clone are discarded. If this fails (or takes longer than five minutes), the job
+  ends as ``FAILED`` and nothing is executed.
+- Clone it with a **read-only deploy key**, one key per agent host. The agent only needs read access
+  and never handles the credential: ``git`` runs as the agent's user with terminal prompts disabled,
+  so the key must work without interaction (no passphrase prompt, GitHub's host key already in
+  ``known_hosts``).
 - Protect the configured branch with **branch protection and mandatory review**. Whoever can write
   to this branch can change what is executed on the environments of the agent.
 - ``git`` must be installed on the agent host. The clone must exist before the first start.
@@ -154,7 +160,9 @@ Other administration calls:
      - List agents with ``enabled``, ``lastSeenAt``, ``online`` and ``environmentIds``.
    * - ``PUT /api/agents/{id}/enabled`` with ``{"enabled": false}``
      - Disable or enable an agent. Disabling **permanently invalidates its token**; the agent gets
-       ``401`` on its next call.
+       ``401`` on its next call. Disabling also **aborts a running deployment**: the agent stops the
+       playbook when Helios rejects its log, and the job ends as ``FAILED`` after
+       ``helios.agent.silent-after``.
    * - ``PUT /api/agents/{id}/environments`` with ``{"environmentIds": [...]}``
      - Change the environments the agent serves (errors as for create).
 
@@ -253,11 +261,14 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    * - ``poll_interval``
      - How often an idle agent asks for a job.
    * - ``deployment_repository.dir`` / ``.branch``
-     - The local clone and the branch that is checked out before every job.
+     - The local clone and the branch that is checked out before every job (default ``main``;
+       letters, digits and ``. _ / -`` only).
    * - ``ansible_inventory``
      - Inventory path, relative to the clone.
    * - ``vault``
-     - Optional. Address and the files holding the AppRole ``role_id`` and ``secret_id``.
+     - Optional. ``address`` (http(s) URL) and ``role_id_file`` / ``secret_id_file``, the files
+       holding the AppRole ``role_id`` and ``secret_id``. If the section is present, all three keys
+       are required. Without it, jobs run without a Vault token.
    * - ``environments``
      - The allow-list, see below.
 
@@ -266,8 +277,10 @@ and its commit SHA matches ``^[0-9a-f]{40}$``. Otherwise the agent reports the j
 a log line and executes nothing. The key must equal the Helios environment name exactly. Nothing from
 a job is ever interpreted as a command, path or option, and no shell is used.
 
-**Validation at start-up.** The agent refuses to start if a playbook or inventory path is absolute or
-leaves the clone, if ``inventory_group`` is empty, or if a ``timeout`` is not positive. A job that
+**Validation at start-up.** The agent refuses to start if the file contains an unknown or misspelled
+key, if a playbook or inventory path is absolute or leaves the clone, if ``inventory_group`` is empty,
+if a ``timeout`` is not positive, if the branch name contains other characters than the ones above, or
+if a ``vault`` section is incomplete. A job that
 exceeds its timeout is killed (the whole process group) and ends as ``FAILED``.
 
 Ansible contract
@@ -281,7 +294,13 @@ The agent runs exactly the following, with the clone as working directory:
      -e artifact_ref=<commit sha> -e environment=<helios environment name>
 
 The agent passes **only** ``VAULT_ADDR`` and ``VAULT_TOKEN`` in the process environment for secrets;
-there is no secrets file and nothing is passed on the command line.
+there is no secrets file and nothing is passed on the command line. Without a ``vault`` section
+neither variable is added.
+
+Ansible prints a warning that ``environment`` is a reserved name when it is passed with ``-e``. The
+warning is harmless: playbooks should read the value as the variable ``environment`` (for example
+``{{ environment }}`` or ``vars['environment']``) and must not rely on the play keyword of the same
+name.
 
 Playbooks must:
 
@@ -309,8 +328,12 @@ Because an agent needs a non-interactive identity, every agent gets an **AppRole
   the production agent.
 - Put the ``role_id`` and ``secret_id`` into the files named in ``vault.role_id_file`` and
   ``vault.secret_id_file`` on the agent host, mode ``0600``, owned by the agent's user.
-- Per job, the agent logs in with the AppRole, passes ``VAULT_ADDR`` and ``VAULT_TOKEN`` to
-  ``ansible-playbook`` and revokes the token when the run ends (also after timeout or cancel).
+- Per job, the agent reads both files, logs in with the AppRole
+  (``POST /v1/auth/approle/login``), passes ``VAULT_ADDR`` and ``VAULT_TOKEN`` to
+  ``ansible-playbook`` and revokes the token with ``POST /v1/auth/token/revoke-self`` when the run
+  ends (also after timeout, cancel or agent shutdown). A rotated ``secret_id`` takes effect with the
+  next job; no restart is needed. If revoking fails, the log says so and the token expires with its
+  TTL. The token, ``role_id`` and ``secret_id`` never appear in a log.
 - The AppRole's token TTL must be **longer than the longest job timeout**.
 - **Rotate the** ``secret_id`` on a documented schedule and update the file on the agent host.
 - Which secrets are read is decided by the playbooks in the deployment repository, never by a job.

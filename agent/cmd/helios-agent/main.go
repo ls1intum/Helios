@@ -68,8 +68,12 @@ func runMain(args []string, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	logger.Printf("helios-agent %s starting: Helios %s, %d allow-listed environment(s), deployment repository %s (branch %s)",
-		version, cfg.HeliosURL, len(cfg.Environments), cfg.DeploymentRepository.Dir, cfg.DeploymentRepository.Branch)
+	vaultInfo := "no Vault token (no vault section)"
+	if cfg.Vault != nil {
+		vaultInfo = "Vault token per job from " + cfg.Vault.Address
+	}
+	logger.Printf("helios-agent %s starting: Helios %s, %d allow-listed environment(s), deployment repository %s (branch %s), %s",
+		version, cfg.HeliosURL, len(cfg.Environments), cfg.DeploymentRepository.Dir, cfg.DeploymentRepository.Branch, vaultInfo)
 
 	client := api.New(cfg.HeliosURL, "", nil)
 	token, err := obtainToken(ctx, client, cfg.TokenFile, enrollmentToken, logger)
