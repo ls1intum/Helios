@@ -67,6 +67,15 @@
         </div>
       </div>
 
+      @if (isAgentEnvironment()) {
+        <div class="mt-4 rounded border border-surface-300 px-4 py-3 text-sm" data-testid="agent-deployment-note">
+          <p>
+            This environment deploys with the <span class="font-semibold">Helios Runner</span>. The runner on the target server pulls and starts the deployment; no GitHub workflow
+            is started. You can follow the log in Helios.
+          </p>
+        </div>
+      }
+
       @if (showReadinessWarning()) {
         <div class="mt-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="deployment-readiness-warning" role="alert">
           <div class="flex items-start gap-2">
@@ -114,10 +123,17 @@
               {{ reviewersLine() }}
             </span>
           </p>
-          <p class="text-surface-700 dark:text-surface-300 text-xs italic">
-            Helios will attempt to auto-approve this deployment. If you or your team aren’t in the required reviewers list, the pipeline pauses just before the deploy step and
-            waits for one of the reviewers to approve.
-          </p>
+          @if (isAgentEnvironment()) {
+            <p class="text-surface-700 dark:text-surface-300 text-xs italic">
+              Helios will attempt to auto-approve this deployment. If you or your team aren’t in the required reviewers list, one of the reviewers has to approve this deployment in
+              Helios before the runner starts it.
+            </p>
+          } @else {
+            <p class="text-surface-700 dark:text-surface-300 text-xs italic">
+              Helios will attempt to auto-approve this deployment. If you or your team aren’t in the required reviewers list, the pipeline pauses just before the deploy step and
+              waits for one of the reviewers to approve.
+            </p>
+          }
         </div>
         <br />
       }

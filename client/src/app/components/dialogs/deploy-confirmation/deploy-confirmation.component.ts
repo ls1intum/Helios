@@ -38,6 +38,7 @@ export class DeployConfirmationComponent {
   /** Exact commit that will be deployed. */
   commitSha = input<string | undefined>();
   environmentName = computed(() => (this.environment().displayName?.trim() ? this.environment().displayName : (this.environment().name ?? '')));
+  isAgentEnvironment = computed(() => this.environment().deploymentMethod === 'AGENT');
   environmentKind = computed(() => {
     switch (this.environment().type) {
       case 'PRODUCTION':

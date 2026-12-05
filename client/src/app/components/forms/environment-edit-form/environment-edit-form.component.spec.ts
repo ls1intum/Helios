@@ -12,6 +12,7 @@ import {
   getWorkflowsByRepositoryIdQueryKey,
 } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
+import { PermissionService } from '@app/core/services/permission.service';
 import { MessageService } from 'primeng/api';
 import { EnvironmentEditFormComponent } from './environment-edit-form.component';
 
@@ -19,6 +20,7 @@ describe('EnvironmentEditFormComponent', () => {
   let fixture: ComponentFixture<EnvironmentEditFormComponent>;
   let queryClient: QueryClient;
   const updateEnvironment = vi.fn();
+  let maintainer: boolean;
   const originalConfig = client.getConfig();
   const navigate = vi.fn();
   const addMessage = vi.fn();
@@ -57,6 +59,7 @@ describe('EnvironmentEditFormComponent', () => {
         return new Response(JSON.stringify(environment), { headers: { 'Content-Type': 'application/json' } });
       },
     });
+    maintainer = true;
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
     queryClient.setQueryData(getEnvironmentByIdQueryKey({ path: { id: 7 } }), environment);
     queryClient.setQueryData(getWorkflowsByRepositoryIdQueryKey({ path: { repositoryId: 3 } }), [deploymentWorkflow]);
@@ -69,6 +72,7 @@ describe('EnvironmentEditFormComponent', () => {
         { provide: Router, useValue: { navigate } },
         { provide: ActivatedRoute, useValue: { parent: parentRoute } },
         { provide: MessageService, useValue: { add: addMessage } },
+        { provide: PermissionService, useValue: { isAtLeastMaintainer: () => maintainer } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(EnvironmentEditFormComponent);
@@ -198,5 +202,43 @@ describe('EnvironmentEditFormComponent', () => {
     queryClient.setQueryData(getEnvironmentByIdQueryKey({ path: { id: 7 } }), { ...environment, displayName: 'Renamed staging' });
     await fixture.whenStable();
     await vi.waitFor(() => expect((host().querySelector('#display-name') as HTMLInputElement).value).toBe('Renamed staging'));
+  });
+
+  describe('deployment method', () => {
+    const optionLabels = async () => {
+      (host().querySelector('#deployment-method [role="combobox"]') as HTMLElement).click();
+      await fixture.whenStable();
+      return Array.from(document.querySelectorAll('.p-select-option')).map(option => option.textContent?.trim());
+    };
+
+    it('shows a select with GitHub + Gateway and Helios Runner for maintainers', async () => {
+      expect(host().querySelector('#deployment-method')).toBeTruthy();
+      expect(await optionLabels()).toEqual(['GitHub + Gateway', 'Helios Runner']);
+    });
+
+    it('preselects the environment method, defaulting to GitHub + Gateway', () => {
+      expect(fixture.componentInstance.environmentForm.value.deploymentMethod).toBe('GITHUB');
+      expect(host().querySelector('#deployment-method')?.textContent).toContain('GitHub + Gateway');
+    });
+
+    it('submits the selected method', async () => {
+      fixture.componentInstance.environmentForm.get('deploymentMethod')!.setValue('AGENT');
+      submit();
+      await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
+      expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).toEqual(expect.objectContaining({ deploymentMethod: 'AGENT' }));
+    });
+
+    it('hides the select for non-maintainers and does not send the method', async () => {
+      maintainer = false;
+      fixture = TestBed.createComponent(EnvironmentEditFormComponent);
+      fixture.componentRef.setInput('repositoryId', 3);
+      fixture.componentRef.setInput('environmentId', 7);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(host().querySelector('#deployment-method')).toBeNull();
+      submit();
+      await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
+      expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).not.toHaveProperty('deploymentMethod');
+    });
   });
 });

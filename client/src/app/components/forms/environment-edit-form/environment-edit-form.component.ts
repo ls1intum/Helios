@@ -25,6 +25,7 @@ import { MessageModule } from 'primeng/message';
 import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import { ToggleSwitch } from 'primeng/toggleswitch';
+import { PermissionService } from '@app/core/services/permission.service';
 
 @Component({
   selector: 'app-environment-edit-form',
@@ -51,6 +52,10 @@ export class EnvironmentEditFormComponent implements OnInit {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private messageService = inject(MessageService);
+  private permissionService = inject(PermissionService);
+
+  /** The deployment method can only be changed by maintainers (the server enforces the same rule). */
+  canEditDeploymentMethod = computed(() => this.permissionService.isAtLeastMaintainer());
 
   repositoryId = input.required<number>();
 
@@ -88,6 +93,11 @@ export class EnvironmentEditFormComponent implements OnInit {
 
   environmentId = input<number>(0); // This is the environment id
   environmentForm!: FormGroup;
+
+  deploymentMethods = [
+    { label: 'GitHub + Gateway', value: 'GITHUB' },
+    { label: 'Helios Runner', value: 'AGENT' },
+  ];
 
   environmentTypes = [
     { label: 'None', value: null },
@@ -150,6 +160,7 @@ export class EnvironmentEditFormComponent implements OnInit {
       {
         displayName: [environment?.displayName || ''],
         type: [this.environment()?.type || 'TEST'],
+        deploymentMethod: [environment?.deploymentMethod || 'GITHUB'],
         deploymentWorkflow: [environment?.deploymentWorkflow || null],
         requiredPreDeploymentWorkflows: [environment?.requiredPreDeploymentWorkflows || []],
         installedApps: [environment?.installedApps || []],
@@ -174,9 +185,10 @@ export class EnvironmentEditFormComponent implements OnInit {
 
   submitForm = () => {
     if (this.environmentForm && this.environmentForm.valid) {
+      const { deploymentMethod, ...rest } = this.environmentForm.value;
       this.mutateEnvironment.mutate({
         path: { id: this.environmentId() },
-        body: this.environmentForm.value,
+        body: this.canEditDeploymentMethod() ? { ...rest, deploymentMethod } : rest,
       });
     }
   };

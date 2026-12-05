@@ -32,6 +32,7 @@ import { TagModule } from 'primeng/tag';
 import { ToggleButtonModule } from 'primeng/togglebutton';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { TooltipModule } from 'primeng/tooltip';
+import { isAgentDeployment } from '../agent-deployment';
 import { EnvironmentAccordionComponent } from '../environment-accordion/environment-accordion.component';
 import { DeployConfirmationComponent } from '@app/components/dialogs/deploy-confirmation/deploy-confirmation.component';
 import { LockConfirmationComponent } from '@app/components/dialogs/lock-confirmation/lock-confirmation.component';
@@ -348,6 +349,16 @@ export class EnvironmentListViewComponent implements OnDestroy {
         severity: 'error',
         summary: 'Error',
         detail: 'No deployment found to cancel',
+      });
+      return;
+    }
+
+    // Helios Runner deployments have no GitHub workflow run; cancel them by Helios deployment id.
+    if (isAgentDeployment(environment)) {
+      this.confirmationService.confirm({
+        header: 'Cancel Deployment',
+        message: `Are you sure you want to cancel the ongoing deployment to ${environment.name}?`,
+        accept: () => this.cancelDeploymentMutation.mutate({ body: { heliosDeploymentId: environment.latestDeployment?.id } }),
       });
       return;
     }

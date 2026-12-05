@@ -33,6 +33,9 @@ export class DeploymentStepperComponent {
     },
   });
 
+  /** Whether the deployment is run by the Helios Runner (changes the wording of the queued hint). */
+  readonly agent = input<boolean>(false);
+
   timer = computed(() => this.timingService.getTimer(this._deployment()));
   steps = computed(() => this.timer()?.steps ?? []);
 

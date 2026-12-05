@@ -10,6 +10,7 @@ import { RouterLink } from '@angular/router';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
 import { TumIdentityService } from '@app/core/services/tum-identity.service';
+import { isAgentCancellable, isAgentDeployment } from '../agent-deployment';
 import { EnvironmentReviewersComponent } from '../environment-reviewers/environment-reviewers.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconCheck, IconCloudUpload, IconLink, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
@@ -167,7 +168,14 @@ export class EnvironmentActionsComponent {
   });
 
   readonly canCancelDeployment = computed(() => {
-    return !!(this.isDeploymentInProgress() && this.canDeploy() && this.environment().latestDeployment?.workflowRunHtmlUrl);
+    if (!this.isDeploymentInProgress() || !this.canDeploy()) {
+      return false;
+    }
+    // Helios Runner deployments have no GitHub workflow run; they are cancelled by Helios deployment id.
+    if (isAgentDeployment(this.environment())) {
+      return isAgentCancellable(this.environment().latestDeployment);
+    }
+    return !!this.environment().latestDeployment?.workflowRunHtmlUrl;
   });
 
   openExternalLink(event: MouseEvent, link?: string): void {

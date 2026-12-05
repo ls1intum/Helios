@@ -1,4 +1,4 @@
-import { Component, inject, input, output, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { EnvironmentDeployment, EnvironmentDto } from '@app/core/modules/openapi';
 import { DeploymentStepperComponent } from '../deployment-stepper/deployment-stepper.component';
 import { EnvironmentActionsComponent } from '../environment-actions/environment-actions.component';
@@ -20,6 +20,9 @@ import { ButtonModule } from 'primeng/button';
 import { GithubLinkButtonComponent } from '@app/components/github-link-button/github-link-button.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExternalLink, IconGitPullRequest, IconHistory, IconTag } from 'angular-tabler-icons/icons';
+import { PermissionService } from '@app/core/services/permission.service';
+import { AgentLogComponent } from '../agent-log/agent-log.component';
+import { isAgentDeployment, isAgentOffline } from '../agent-deployment';
 import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-jobs-status.component';
 
 @Component({
@@ -43,6 +46,7 @@ import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-job
     EnvironmentStatusTagComponent,
     WorkflowJobsStatusComponent,
     GithubLinkButtonComponent,
+    AgentLogComponent,
   ],
   providers: [
     provideTablerIcons({
@@ -71,6 +75,11 @@ export class EnvironmentAccordionComponent {
   showLatestDeployment = signal<boolean>(true);
 
   private datePipe = inject(DatePipe);
+  private permissionService = inject(PermissionService);
+
+  readonly agentOffline = computed(() => isAgentOffline(this.environment()));
+  /** The log is only readable with write permission (the server enforces the same rule). */
+  readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());
 
   onDeploy(event: Event) {
     event.stopPropagation();

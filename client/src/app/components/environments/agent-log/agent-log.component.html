@@ -1,0 +1,13 @@
+<div class="flex flex-col gap-2 mt-6">
+  <span class="text-xs uppercase tracking-tighter font-bold text-muted-color">Deployment Log</span>
+  @if (truncated()) {
+    <span class="text-xs text-muted-color italic">The log was truncated. Only the most recent lines are shown.</span>
+  }
+  <div class="max-h-96 overflow-auto rounded bg-surface-900 text-surface-0 p-3 text-xs font-mono" data-testid="agent-log-output">
+    @for (line of lines(); track $index) {
+      <div class="whitespace-pre-wrap break-all">{{ line }}</div>
+    } @empty {
+      <div class="text-surface-400">{{ logQuery.isError() ? 'The log could not be loaded.' : 'No log output yet.' }}</div>
+    }
+  </div>
+</div>

@@ -24,6 +24,17 @@
                 <p-select id="type" formControlName="type" [options]="environmentTypes" placeholder="Select Environment Type" [style]="{ width: '100%' }"></p-select>
               </div>
 
+              @if (canEditDeploymentMethod()) {
+                <div class="flex flex-col gap-2">
+                  <label for="deployment-method">Deployment Method</label>
+                  <span class="text-sm text-muted-color">
+                    GitHub + Gateway runs the deployment workflow in GitHub. Helios Runner deploys through the runner installed on the target server and shows its live log in
+                    Helios.
+                  </span>
+                  <p-select id="deployment-method" [options]="deploymentMethods" optionLabel="label" optionValue="value" formControlName="deploymentMethod"></p-select>
+                </div>
+              }
+
               <div class="flex flex-col gap-2">
                 <label for="deployment-workflow">Deployment Workflow</label>
                 <span class="text-sm text-muted-color"> Select a workflow to deploy to this environment. (Only active workflows are shown.) </span>

@@ -120,6 +120,24 @@ describe('EnvironmentActionsComponent', () => {
     expect(component.getCancelDeploymentToolTip()).toBe('This will cancel the ongoing deployment.');
   });
 
+  it.each(['QUEUED', 'WAITING', 'IN_PROGRESS'] as const)('offers cancel for a %s Helios Runner deployment that has no workflow run URL', state => {
+    setEnvironment(deployment(state, { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+
+    expect(component.canCancelDeployment()).toBe(true);
+  });
+
+  it('does not offer cancel without a workflow run URL for GitHub deployments', () => {
+    setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'GITHUB' });
+
+    expect(component.canCancelDeployment()).toBe(false);
+  });
+
+  it('does not offer cancel for a Helios Runner deployment that is not cancellable', () => {
+    setEnvironment(deployment('PENDING', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+
+    expect(component.canCancelDeployment()).toBe(false);
+  });
+
   it('does not block unlock for active pure GitHub deployments without a status update timestamp', () => {
     const activeGitHubDeployment = deployment('IN_PROGRESS', {
       type: 'GITHUB',
