@@ -31,7 +31,7 @@ public class AgentJobService {
   /** Largest stored log per deployment, in characters. */
   static final int MAX_STORED_CHARS = 5 * 1024 * 1024;
 
-  static final String TRUNCATION_MARKER = "[log truncated: size limit reached]";
+  public static final String TRUNCATION_MARKER = "[log truncated: size limit reached]";
 
   private static final Set<HeliosDeployment.Status> TERMINAL_STATUSES =
       Set.of(

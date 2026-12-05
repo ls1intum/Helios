@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import de.tum.cit.aet.helios.agent.Agent;
+import de.tum.cit.aet.helios.agent.AgentJobService;
 import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequest;
@@ -19,6 +20,8 @@ import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
@@ -43,6 +46,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 @Log4j2
@@ -69,6 +73,7 @@ public class DeploymentService {
   private final AgentRepository agentRepository;
   private final DeploymentApprovalRequestRepository approvalRequestRepository;
   private final UserRepository userRepository;
+  private final DeploymentLogChunkRepository logChunkRepository;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -595,6 +600,80 @@ public class DeploymentService {
       }
       throw new DeploymentException(e.getMessage(), e);
     }
+  }
+
+  /**
+   * Cancels an agent deployment. Agents claim only QUEUED rows, so QUEUED and WAITING deployments
+   * are cancelled right here; an IN_PROGRESS one is flagged and the agent reports CANCELLED when
+   * it notices. As on the GitHub path, the environment lock is left as it is.
+   *
+   * @throws ResponseStatusException 404 for a deployment of another repository, 409 when the
+   *     deployment already reached a terminal state
+   */
+  @Transactional
+  public void cancelAgentDeployment(Long heliosDeploymentId) {
+    HeliosDeployment deployment =
+        heliosDeploymentRepository
+            .findByIdForUpdate(heliosDeploymentId)
+            .filter(this::belongsToCurrentRepository)
+            .orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+    if (!canDeployToEnvironment(deployment.getEnvironment().getType())) {
+      throw new SecurityException("Insufficient permissions to cancel this deployment");
+    }
+
+    switch (deployment.getStatus()) {
+      case QUEUED, WAITING -> {
+        resolveOpenApprovals(deployment);
+        deployment.setStatus(HeliosDeployment.Status.CANCELLED);
+        heliosDeploymentRepository.save(deployment);
+      }
+      case IN_PROGRESS -> {
+        deployment.setCancelRequested(true);
+        heliosDeploymentRepository.save(deployment);
+      }
+      default ->
+          throw new ResponseStatusException(
+              HttpStatus.CONFLICT, "The deployment has already finished");
+    }
+  }
+
+  // Same treatment as approvals that can no longer be acted on elsewhere: archive as EXPIRED.
+  private void resolveOpenApprovals(HeliosDeployment deployment) {
+    OffsetDateTime now = OffsetDateTime.now();
+    for (DeploymentApprovalRequest row :
+        approvalRequestRepository.findByHeliosDeployment(deployment)) {
+      if (row.getState() == DeploymentApprovalRequest.State.PENDING
+          || row.getState() == DeploymentApprovalRequest.State.FAILED_AT_GITHUB) {
+        row.setState(DeploymentApprovalRequest.State.EXPIRED);
+        row.setRespondedAt(now);
+        row.setFailureReason("The deployment was cancelled.");
+        approvalRequestRepository.save(row);
+      }
+    }
+  }
+
+  private boolean belongsToCurrentRepository(HeliosDeployment deployment) {
+    Long repositoryId = RepositoryContext.getRepositoryId();
+    return repositoryId != null
+        && deployment.getEnvironment() != null
+        && deployment.getEnvironment().getRepository() != null
+        && repositoryId.equals(deployment.getEnvironment().getRepository().getRepositoryId());
+  }
+
+  /** Returns the stored playbook log of an agent deployment of the current repository. */
+  public DeploymentLogResponse getAgentDeploymentLog(Long heliosDeploymentId) {
+    heliosDeploymentRepository
+        .findById(heliosDeploymentId)
+        .filter(this::belongsToCurrentRepository)
+        .orElseThrow(
+            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+    List<DeploymentLogChunk> chunks =
+        logChunkRepository.findByDeploymentIdOrderBySeq(heliosDeploymentId);
+    boolean truncated =
+        chunks.stream().anyMatch(c -> AgentJobService.TRUNCATION_MARKER.equals(c.getText()));
+    return new DeploymentLogResponse(
+        chunks.stream().map(DeploymentLogChunk::getText).toList(), truncated);
   }
 
   private boolean isCompletedWorkflowRunCancellationError(IOException exception) {

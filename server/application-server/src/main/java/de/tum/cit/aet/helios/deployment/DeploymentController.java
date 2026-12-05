@@ -92,8 +92,20 @@ public class DeploymentController {
   @PostMapping("/cancel")
   public ResponseEntity<String> cancelDeployment(
       @Valid @RequestBody CancelDeploymentRequest cancelRequest) {
+    if (cancelRequest.heliosDeploymentId() != null) {
+      // Called through the service proxy so the cancellation runs in one locked transaction.
+      deploymentService.cancelAgentDeployment(cancelRequest.heliosDeploymentId());
+      return ResponseEntity.ok("Deployment cancellation requested successfully");
+    }
     String result = deploymentService.cancelDeployment(cancelRequest);
     return ResponseEntity.ok(result);
+  }
+
+  /** Playbook output of an agent deployment; it can contain infrastructure details. */
+  @EnforceAtLeastWritePermission
+  @GetMapping("/helios/{id}/log")
+  public ResponseEntity<DeploymentLogResponse> getAgentDeploymentLog(@PathVariable Long id) {
+    return ResponseEntity.ok(deploymentService.getAgentDeploymentLog(id));
   }
 
   @PreAuthorize("isAuthenticated()")

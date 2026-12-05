@@ -14,6 +14,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import de.tum.cit.aet.helios.agent.Agent;
+import de.tum.cit.aet.helios.agent.AgentJobService;
 import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.branch.BranchService;
@@ -29,6 +30,8 @@ import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
@@ -74,6 +77,7 @@ public class DeploymentServiceTest {
   @Mock private AgentRepository agentRepository;
   @Mock private DeploymentApprovalRequestRepository approvalRequestRepository;
   @Mock private de.tum.cit.aet.helios.user.UserRepository userRepository;
+  @Mock private DeploymentLogChunkRepository logChunkRepository;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -798,7 +802,7 @@ public class DeploymentServiceTest {
     when(heliosDeploymentRepository.findByWorkflowRunId(123L))
         .thenReturn(Optional.of(heliosDeployment));
 
-    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L));
+    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null));
 
     assertEquals("Workflow cancellation request sent successfully", result);
     assertEquals(HeliosDeployment.Status.CANCELLED, heliosDeployment.getStatus());
@@ -817,7 +821,7 @@ public class DeploymentServiceTest {
             eq("owner/repo"), eq(123L)))
         .thenReturn(true);
 
-    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L));
+    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null));
 
     assertEquals("Workflow run already completed; deployment status synchronized from GitHub",
         result);
@@ -837,7 +841,7 @@ public class DeploymentServiceTest {
     DeploymentException exception =
         assertThrows(
             DeploymentException.class,
-            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L)));
+            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null)));
 
     assertEquals("Cannot cancel a workflow run that is completed.", exception.getMessage());
   }
@@ -853,10 +857,153 @@ public class DeploymentServiceTest {
     DeploymentException exception =
         assertThrows(
             DeploymentException.class,
-            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L)));
+            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null)));
 
     assertEquals("GitHub rate limit exceeded", exception.getMessage());
     verify(heliosDeploymentWorkflowRunSyncService, never())
         .synchronizeTerminalStateFromWorkflowRun(anyString(), any());
+  }
+
+  private void givenAgentDeployment(HeliosDeployment.Status status) {
+    environment.setType(Environment.Type.TEST);
+    heliosDeployment.setStatus(status);
+    when(heliosDeploymentRepository.findByIdForUpdate(1L))
+        .thenReturn(Optional.of(heliosDeployment));
+    when(authService.hasRole(anyString())).thenReturn(true);
+  }
+
+  @Test
+  public void cancel_queuedAgentDeployment_cancelsImmediately() throws IOException {
+    givenAgentDeployment(HeliosDeployment.Status.QUEUED);
+
+    deploymentService.cancelAgentDeployment(1L);
+
+    assertEquals(HeliosDeployment.Status.CANCELLED, heliosDeployment.getStatus());
+    verify(heliosDeploymentRepository).save(heliosDeployment);
+    verify(gitHubService, never())
+        .cancelWorkflowRun(anyString(), org.mockito.ArgumentMatchers.anyLong());
+  }
+
+  @Test
+  public void cancel_waitingAgentDeployment_cancelsAndArchivesPendingApprovals() {
+    givenAgentDeployment(HeliosDeployment.Status.WAITING);
+    DeploymentApprovalRequest pending = new DeploymentApprovalRequest();
+    pending.setState(DeploymentApprovalRequest.State.PENDING);
+    DeploymentApprovalRequest approved = new DeploymentApprovalRequest();
+    approved.setState(DeploymentApprovalRequest.State.APPROVED);
+    when(approvalRequestRepository.findByHeliosDeployment(heliosDeployment))
+        .thenReturn(List.of(pending, approved));
+
+    deploymentService.cancelAgentDeployment(1L);
+
+    assertEquals(HeliosDeployment.Status.CANCELLED, heliosDeployment.getStatus());
+    assertEquals(DeploymentApprovalRequest.State.EXPIRED, pending.getState());
+    assertEquals(DeploymentApprovalRequest.State.APPROVED, approved.getState());
+    verify(approvalRequestRepository).save(pending);
+    verify(approvalRequestRepository, never()).save(approved);
+  }
+
+  @Test
+  public void cancel_inProgressAgentDeployment_setsFlagOnly() {
+    givenAgentDeployment(HeliosDeployment.Status.IN_PROGRESS);
+
+    deploymentService.cancelAgentDeployment(1L);
+
+    assertTrue(heliosDeployment.isCancelRequested());
+    assertEquals(HeliosDeployment.Status.IN_PROGRESS, heliosDeployment.getStatus());
+    verify(heliosDeploymentRepository).save(heliosDeployment);
+  }
+
+  @Test
+  public void cancel_terminal_returns409() {
+    givenAgentDeployment(HeliosDeployment.Status.DEPLOYMENT_SUCCESS);
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+    verify(heliosDeploymentRepository, never()).save(any());
+  }
+
+  @Test
+  public void cancel_withoutDeployPermission_isRefused() {
+    environment.setType(Environment.Type.PRODUCTION);
+    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
+    when(heliosDeploymentRepository.findByIdForUpdate(1L))
+        .thenReturn(Optional.of(heliosDeployment));
+    when(authService.hasRole(anyString())).thenReturn(false);
+
+    assertThrows(SecurityException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
+  }
+
+  @Test
+  public void cancel_deploymentOfAnotherRepository_returns404() {
+    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
+    when(heliosDeploymentRepository.findByIdForUpdate(1L))
+        .thenReturn(Optional.of(heliosDeployment));
+    gitRepository.setRepositoryId(2L);
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HttpStatus.NOT_FOUND, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
+  }
+
+  @Test
+  public void cancel_requestWithBothIds_isRejected() {
+    var validator =
+        jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
+
+    assertFalse(validator.validate(new CancelDeploymentRequest(1L, 2L)).isEmpty());
+    assertFalse(validator.validate(new CancelDeploymentRequest(null, null)).isEmpty());
+    assertTrue(validator.validate(new CancelDeploymentRequest(1L, null)).isEmpty());
+    assertTrue(validator.validate(new CancelDeploymentRequest(null, 2L)).isEmpty());
+  }
+
+  private DeploymentLogChunk chunk(int seq, String text) {
+    DeploymentLogChunk c = new DeploymentLogChunk();
+    c.setSeq(seq);
+    c.setText(text);
+    return c;
+  }
+
+  @Test
+  public void log_returnsChunksInOrder() {
+    when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
+    when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
+        .thenReturn(List.of(chunk(0, "first"), chunk(1, "second")));
+
+    DeploymentLogResponse log = deploymentService.getAgentDeploymentLog(1L);
+
+    assertEquals(List.of("first", "second"), log.lines());
+    assertFalse(log.truncated());
+  }
+
+  @Test
+  public void log_reportsTruncationWhenMarkerPresent() {
+    when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
+    when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
+        .thenReturn(
+            List.of(chunk(0, "first"), chunk(1, AgentJobService.TRUNCATION_MARKER)));
+
+    assertTrue(deploymentService.getAgentDeploymentLog(1L).truncated());
+  }
+
+  @Test
+  public void log_ofAnotherRepository_returns404() {
+    gitRepository.setRepositoryId(2L);
+    when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.getAgentDeploymentLog(1L));
+
+    assertEquals(HttpStatus.NOT_FOUND, e.getStatusCode());
+    verify(logChunkRepository, never()).findByDeploymentIdOrderBySeq(any());
   }
 }
