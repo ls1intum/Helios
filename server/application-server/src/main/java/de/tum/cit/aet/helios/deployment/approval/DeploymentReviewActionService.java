@@ -129,7 +129,12 @@ public class DeploymentReviewActionService {
     // so a row owner retrying cannot bypass it. Full team-member expansion is Phase-4.
     boolean ownsExistingRequest =
         existing.stream().anyMatch(r -> currentLogin.equals(r.getReviewerLogin()));
-    if (!reviewers.userLogins().contains(currentLogin) && !ownsExistingRequest) {
+    // Agent deployments have no GitHub re-check, so only the current explicit reviewer list counts
+    // (a reviewer removed since queue time must not act through a stale row).
+    boolean eligible =
+        reviewers.userLogins().contains(currentLogin)
+            || (!agentDeployment && ownsExistingRequest);
+    if (!eligible) {
       throw new ResponseStatusException(
           HttpStatus.FORBIDDEN, "You are not a required reviewer for this environment.");
     }
@@ -236,8 +241,11 @@ public class DeploymentReviewActionService {
           HttpStatus.CONFLICT, "This deployment is no longer waiting for approval.");
     }
 
-    OffsetDateTime now = OffsetDateTime.now();
+    final OffsetDateTime now = OffsetDateTime.now();
     DeploymentApprovalRequest reviewerRow = findOrCreateForReviewer(deployment, currentUser);
+    if (reviewerRow.getReviewer() == null) {
+      reviewerRow.setReviewer(currentUser);
+    }
     reviewerRow.setState(
         approve
             ? DeploymentApprovalRequest.State.APPROVED

@@ -368,7 +368,6 @@ class DeploymentReviewActionServiceTest {
     assertEquals(DeploymentApprovalRequest.State.CONSUMED_BY_OTHER, sibling.getState());
   }
 
-  /** Wires the service's collaborators as bare mocks; each test stubs only what it needs. */
   // ---- AGENT deployments: Helios-native approvals ----
 
   @Test
@@ -463,6 +462,44 @@ class DeploymentReviewActionServiceTest {
   }
 
   @Test
+  void approve_agentDeployment_staleRowOwnerRemovedFromReviewersGets403() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("bob"); // alice was removed from the environment after queueing
+    f.authorities("ROLE_TUM");
+    DeploymentApprovalRequest stale = new DeploymentApprovalRequest();
+    stale.setReviewerLogin(REVIEWER);
+    stale.setState(DeploymentApprovalRequest.State.PENDING);
+    when(f.approvalRequestRepository.findByHeliosDeployment(f.heliosDeployment))
+        .thenReturn(List.of(stale));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () -> f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER)));
+    assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
+  }
+
+  @Test
+  void approve_agentDeployment_linksUserOnReusedRowWithoutReviewer() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice");
+    f.authorities("ROLE_TUM");
+    DeploymentApprovalRequest pending = new DeploymentApprovalRequest();
+    pending.setReviewerLogin(REVIEWER);
+    pending.setState(DeploymentApprovalRequest.State.PENDING);
+    when(f.approvalRequestRepository.lockByDeploymentAndReviewerLogin(DEPLOYMENT_ID, REVIEWER))
+        .thenReturn(Optional.of(pending));
+    User alice = f.userWithLogin(REVIEWER);
+
+    DeploymentApprovalRequest row = f.service().approveAsCurrentUser(DEPLOYMENT_ID, alice);
+
+    assertEquals(alice, row.getReviewer());
+  }
+
+  @Test
   void githubDeployment_review_unchanged() throws IOException {
     Fixture f = new Fixture();
     f.reviewersAre("alice", "bob");
@@ -476,6 +513,7 @@ class DeploymentReviewActionServiceTest {
     assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
   }
 
+  /** Wires the service's collaborators as bare mocks; each test stubs only what it needs. */
   private static final class Fixture {
     final HeliosDeploymentRepository heliosDeploymentRepository =
         mock(HeliosDeploymentRepository.class);

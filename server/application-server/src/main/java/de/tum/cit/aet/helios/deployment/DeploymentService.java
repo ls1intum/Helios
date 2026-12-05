@@ -125,14 +125,15 @@ public class DeploymentService {
 
     Environment environment = loadEnvironment(deployRequest.environmentId());
     boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
+    Optional<EnvironmentService.ReviewerResolution> agentReviewers = Optional.empty();
     if (agentMethod) {
       // Refuse before locking so a rejected request never leaves the environment locked.
-      validateAgentDeployRequest(environment, deployRequest);
+      agentReviewers = validateAgentDeployRequest(environment, deployRequest);
     }
 
     environment = lockEnvironment(environment);
     if (agentMethod) {
-      queueAgentDeployment(environment, deployRequest);
+      queueAgentDeployment(environment, deployRequest, agentReviewers);
       return;
     }
     Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
@@ -180,7 +181,8 @@ public class DeploymentService {
         .orElseThrow(() -> new DeploymentException("Environment not found"));
   }
 
-  private void validateAgentDeployRequest(Environment environment, DeployRequest deployRequest) {
+  private Optional<EnvironmentService.ReviewerResolution> validateAgentDeployRequest(
+      Environment environment, DeployRequest deployRequest) {
     boolean hasEnabledAgent =
         agentRepository.findByEnvironmentId(environment.getId()).stream()
             .anyMatch(Agent::isEnabled);
@@ -193,19 +195,37 @@ public class DeploymentService {
           HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
     }
     // Approvals for agent deployments are recorded in Helios, so each reviewer needs a row.
-    // Team-only rules cannot be expanded to members yet, so they are refused up front.
-    environmentService
-        .resolveReviewers(environment.getId())
-        .filter(reviewers -> reviewers.userLogins().isEmpty())
-        .ifPresent(
-            reviewers -> {
-              throw new ResponseStatusException(
-                  HttpStatus.CONFLICT,
-                  "Required reviewers must be explicit users for agent environments.");
-            });
+    // Team-only rules cannot be expanded to members yet, so they are refused up front. So is a
+    // rule that would leave nobody able to approve (the only reviewer is the creator and
+    // self-review is prevented), because the deployment would stay WAITING forever.
+    Optional<EnvironmentService.ReviewerResolution> reviewers =
+        environmentService.resolveReviewers(environment.getId());
+    if (reviewers.isPresent()) {
+      EnvironmentService.ReviewerResolution resolution = reviewers.get();
+      if (resolution.userLogins().isEmpty()) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "Required reviewers must be explicit users for agent environments.");
+      }
+      var creator = authService.getUserFromGithubId();
+      String creatorLogin = creator != null ? creator.getLogin() : null;
+      boolean anyEligible =
+          resolution.userLogins().stream()
+              .anyMatch(login -> !resolution.preventSelfReview() || !login.equals(creatorLogin));
+      if (!anyEligible) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "No eligible reviewer: self-review is prevented and you are the only required "
+                + "reviewer.");
+      }
+    }
+    return reviewers;
   }
 
-  private void queueAgentDeployment(Environment environment, DeployRequest deployRequest) {
+  private void queueAgentDeployment(
+      Environment environment,
+      DeployRequest deployRequest,
+      Optional<EnvironmentService.ReviewerResolution> reviewers) {
     Optional<PullRequest> optionalPullRequest =
         pullRequestRepository.findOpenPrByBranchNameOrSha(
             RepositoryContext.getRepositoryId(),
@@ -213,8 +233,6 @@ public class DeploymentService {
             deployRequest.commitSha());
 
     // Agents claim QUEUED only; WAITING holds the job until it is approved (reviewers required).
-    Optional<EnvironmentService.ReviewerResolution> reviewers =
-        environmentService.resolveReviewers(environment.getId());
     HeliosDeployment.Status initialStatus =
         reviewers.isPresent() ? HeliosDeployment.Status.WAITING : HeliosDeployment.Status.QUEUED;
     HeliosDeployment created =

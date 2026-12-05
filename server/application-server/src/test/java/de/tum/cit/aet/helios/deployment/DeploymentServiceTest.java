@@ -378,6 +378,31 @@ public class DeploymentServiceTest {
   }
 
   @Test
+  public void deploy_agentMethod_onlyReviewerIsCreatorWithSelfReviewPrevented_conflicts()
+      throws Exception {
+    arrangeAgentEnvironment(true);
+    environment.setType(Environment.Type.TEST);
+    de.tum.cit.aet.helios.user.User creator = new de.tum.cit.aet.helios.user.User();
+    creator.setLogin("alice");
+    when(authService.getUserFromGithubId()).thenReturn(creator);
+    when(environmentService.resolveReviewers(1L))
+        .thenReturn(
+            Optional.of(
+                new EnvironmentService.ReviewerResolution(
+                    true, java.util.Set.of("alice"), java.util.Set.of())));
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
+  }
+
+  @Test
   public void deploy_agentMethod_withReviewers_isWaiting() throws Exception {
     arrangeAgentEnvironment(true);
     when(environmentService.resolveReviewers(1L))
