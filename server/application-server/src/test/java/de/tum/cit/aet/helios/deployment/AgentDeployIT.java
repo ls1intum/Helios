@@ -16,6 +16,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import de.tum.cit.aet.helios.HeliosIntegrationTest;
 import de.tum.cit.aet.helios.agent.AgentService;
 import de.tum.cit.aet.helios.auth.AuthService;
+import de.tum.cit.aet.helios.environment.Environment;
+import de.tum.cit.aet.helios.environment.EnvironmentRepository;
+import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.user.UserRepository;
 import java.time.OffsetDateTime;
@@ -27,6 +30,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 class AgentDeployIT extends HeliosIntegrationTest {
@@ -42,6 +46,8 @@ class AgentDeployIT extends HeliosIntegrationTest {
   @Autowired private DeploymentService deploymentService;
   @Autowired private OrphanHeliosDeploymentRecoveryService recoveryService;
   @Autowired private UserRepository userRepository;
+  @Autowired private EnvironmentRepository environmentRepository;
+  @Autowired private EnvironmentService environmentService;
   @MockitoBean private AuthService authService;
 
   private JdbcTemplate jdbc;
@@ -178,6 +184,41 @@ class AgentDeployIT extends HeliosIntegrationTest {
 
     assertThat(List.of(statusOf(agentQueued), statusOf(agentWaiting), statusOf(githubWaiting)))
         .containsExactly("QUEUED", "WAITING", "FAILED");
+  }
+
+  @Test
+  void staleAgentJobs_blockNewDeploys_andAreNeverModified() {
+    OffsetDateTime stale = OffsetDateTime.now().minusHours(3);
+    for (String status : List.of("QUEUED", "WAITING", "IN_PROGRESS")) {
+      jdbc.update("DELETE FROM helios_deployment");
+      long id = insertStale(AGENT_ENV, status, stale);
+
+      assertThatThrownBy(() -> deploy(AGENT_ENV, SHA)).isInstanceOf(DeploymentException.class);
+
+      assertThat(statusOf(id)).isEqualTo(status);
+      assertThat(
+              jdbc.queryForObject("SELECT count(*) FROM helios_deployment", Integer.class))
+          .isEqualTo(1);
+      Environment env = environmentRepository.findById(AGENT_ENV).orElseThrow();
+      assertThatThrownBy(
+              () ->
+                  ReflectionTestUtils.invokeMethod(
+                      environmentService, "validateNoBlockingActiveDeployment", env))
+          .isInstanceOf(DeploymentException.class);
+      assertThat(statusOf(id)).isEqualTo(status);
+    }
+  }
+
+  @Test
+  void staleGithubJob_isStillAgedOutToUnknown() {
+    long id = insertStale(GITHUB_ENV, "WAITING", OffsetDateTime.now().minusHours(3));
+    Environment env = environmentRepository.findById(GITHUB_ENV).orElseThrow();
+
+    Boolean canRedeploy =
+        ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", env, 20L);
+
+    assertThat(canRedeploy).isTrue();
+    assertThat(statusOf(id)).isEqualTo("UNKNOWN");
   }
 
   private long insertStale(long environmentId, String status, OffsetDateTime at) {

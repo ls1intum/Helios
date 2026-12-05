@@ -72,13 +72,12 @@ public class AgentJobService {
 
   /**
    * The requester's GitHub login. {@code HeliosDeployment.user} holds the identity provider's
-   * subject id, which is meaningless to an operator, so it is only a fallback for rows without a
-   * creator.
+   * subject id, which is meaningless to an operator, so rows without a creator show "unknown".
    */
   private static String requesterOf(HeliosDeployment deployment) {
     return deployment.getCreator() != null && deployment.getCreator().getLogin() != null
         ? deployment.getCreator().getLogin()
-        : deployment.getUser();
+        : "unknown";
   }
 
   /** Records the terminal status of a job owned by {@code agent}. */

@@ -839,6 +839,11 @@ public class EnvironmentService {
       return;
     }
 
+    // Agent jobs are never aged out here; only the agent silence timeout ends them.
+    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+      throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
+    }
+
     OffsetDateTime statusUpdatedAt = deployment.getStatusUpdatedAt();
     boolean deploymentIsStale =
         statusUpdatedAt != null

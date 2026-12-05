@@ -331,6 +331,14 @@ public class DeploymentService {
       return true;
     }
 
+    // Agent jobs end only by the agent's report or the agent silence timeout: a live, queued or
+    // awaiting-approval job always blocks and is never flipped to UNKNOWN here.
+    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+      return deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS
+          && deployment.getStatus() != HeliosDeployment.Status.WAITING
+          && deployment.getStatus() != HeliosDeployment.Status.QUEUED;
+    }
+
     // Check if timeout has elapsed
     if (deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS
         || deployment.getStatus() == HeliosDeployment.Status.WAITING

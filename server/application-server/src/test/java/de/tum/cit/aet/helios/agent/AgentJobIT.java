@@ -158,7 +158,7 @@ class AgentJobIT extends HeliosIntegrationTest {
         .andExpect(jsonPath("$.jobId", is((int) id)))
         .andExpect(jsonPath("$.environmentName", is("env-1")))
         .andExpect(jsonPath("$.commitSha", is(SHA)))
-        .andExpect(jsonPath("$.requestedBy", is("user-1")));
+        .andExpect(jsonPath("$.requestedBy", is("unknown")));
     assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
     assertThat(
             jdbc.queryForObject(
@@ -396,9 +396,10 @@ class AgentJobIT extends HeliosIntegrationTest {
         OffsetDateTime.now().minusMinutes(25),
         id);
     Environment env = environmentRepository.findById(ENV_1).orElseThrow();
-    // without any heartbeat the existing 20-minute rule would release the environment
+    // agent jobs are never aged out by the 20-minute rule, heartbeat or not
     assertThat(canRedeploy(env))
-        .isTrue();
+        .isFalse();
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
 
     jdbc.update(
         "UPDATE helios_deployment SET status = 'IN_PROGRESS', status_updated_at = ? WHERE id = ?",
