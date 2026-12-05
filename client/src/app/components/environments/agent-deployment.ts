@@ -2,11 +2,14 @@ import { EnvironmentDeployment, EnvironmentDto } from '@app/core/modules/openapi
 
 type DeploymentState = NonNullable<EnvironmentDeployment['state']>;
 
-/** States in which a Helios Runner deployment can still be cancelled. */
-const AGENT_CANCELLABLE_STATES = new Set<DeploymentState>(['QUEUED', 'WAITING', 'IN_PROGRESS']);
+/**
+ * States in which a Helios Runner deployment can still be cancelled. A deployment awaiting approval (WAITING on the server)
+ * arrives as REQUESTED.
+ */
+const AGENT_CANCELLABLE_STATES = new Set<DeploymentState>(['REQUESTED', 'QUEUED', 'WAITING', 'IN_PROGRESS']);
 
-/** States in which a Helios Runner deployment is finished and its log no longer changes. */
-const TERMINAL_STATES = new Set<DeploymentState>(['SUCCESS', 'ERROR', 'FAILURE', 'INACTIVE', 'CANCELLED']);
+/** States in which a Helios Runner deployment is finished (or its outcome unknown) and its log no longer changes. */
+const TERMINAL_STATES = new Set<DeploymentState>(['SUCCESS', 'ERROR', 'FAILURE', 'INACTIVE', 'CANCELLED', 'UNKNOWN']);
 
 /** Whether the latest deployment of the environment is run by the Helios Runner (a Helios-native deployment record). */
 export function isAgentDeployment(environment: Pick<EnvironmentDto, 'deploymentMethod' | 'latestDeployment'>): boolean {

@@ -221,6 +221,7 @@ describe('DeployConfirmationComponent', () => {
       const text = fixture.nativeElement.textContent;
       expect(text).toContain('approve this deployment in Helios');
       expect(text).not.toContain('pipeline pauses');
+      expect(text).not.toContain('attempt to auto-approve');
     });
 
     it('does not show the note for GitHub environments', async () => {

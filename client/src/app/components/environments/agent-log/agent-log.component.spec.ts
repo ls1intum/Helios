@@ -88,6 +88,16 @@ describe('AgentLogComponent', () => {
     expect(logRequests().length).toBe(afterTerminal);
   });
 
+  it('stops polling once the deployment status is unknown', async () => {
+    await settle();
+    fixture.componentRef.setInput('state', 'UNKNOWN');
+    await settle();
+    await vi.advanceTimersByTimeAsync(3000);
+    const afterUnknown = logRequests().length;
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(logRequests().length).toBe(afterUnknown);
+  });
+
   it('stops polling when destroyed', async () => {
     await settle();
     fixture.destroy();

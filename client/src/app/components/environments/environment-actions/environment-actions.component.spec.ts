@@ -120,7 +120,8 @@ describe('EnvironmentActionsComponent', () => {
     expect(component.getCancelDeploymentToolTip()).toBe('This will cancel the ongoing deployment.');
   });
 
-  it.each(['QUEUED', 'WAITING', 'IN_PROGRESS'] as const)('offers cancel for a %s Helios Runner deployment that has no workflow run URL', state => {
+  // A Helios deployment awaiting approval (WAITING on the server) arrives as REQUESTED.
+  it.each(['REQUESTED', 'QUEUED', 'IN_PROGRESS'] as const)('offers cancel for a %s Helios Runner deployment that has no workflow run URL', state => {
     setEnvironment(deployment(state, { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
 
     expect(component.canCancelDeployment()).toBe(true);
