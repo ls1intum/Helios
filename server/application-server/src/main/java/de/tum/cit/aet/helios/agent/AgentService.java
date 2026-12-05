@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,12 +27,13 @@ public class AgentService {
   /** lastSeenAt is written at most this often. */
   static final Duration LAST_SEEN_WRITE_INTERVAL = Duration.ofSeconds(30);
 
-  /** An agent that has not been in contact for this long is shown as offline. */
-  static final Duration ONLINE_WINDOW = Duration.ofSeconds(90);
-
   private final AgentRepository agentRepository;
   private final EnvironmentRepository environmentRepository;
   private final AgentTokenService tokenService;
+
+  /** An agent that has not been in contact for this long is considered offline. */
+  @Value("${helios.agent.offline-after:PT1M}")
+  private Duration offlineAfter;
 
   @Transactional
   public CreateAgentResponse create(String name, Set<Long> environmentIds) {
@@ -77,27 +79,30 @@ public class AgentService {
 
   @Transactional
   public void setEnabled(Long id, boolean enabled) {
-    Agent agent = find(id);
+    Agent agent = findManageable(id);
     agent.setEnabled(enabled);
     agentRepository.save(agent);
   }
 
   @Transactional
   public void assignEnvironments(Long id, Set<Long> environmentIds) {
-    Agent agent = find(id);
+    Agent agent = findManageable(id);
     agent.setEnvironments(resolveEnvironments(environmentIds, id));
     agentRepository.saveAndFlush(agent);
   }
 
   /**
-   * Lists all agents. Environment ids are limited to the current repository, so one repository's
-   * admin does not learn about another repository's environments.
+   * Lists the agents of the current repository: those serving at least one of its environments and
+   * those serving none. Environment ids are limited to the current repository.
    */
   @Transactional(readOnly = true)
   public List<AgentDto> list() {
     Long repositoryId = RepositoryContext.getRepositoryId();
-    OffsetDateTime now = OffsetDateTime.now();
     return agentRepository.findAll().stream()
+        .filter(
+            a ->
+                a.getEnvironments().isEmpty()
+                    || a.getEnvironments().stream().anyMatch(e -> inRepository(e, repositoryId)))
         .map(
             a ->
                 new AgentDto(
@@ -105,16 +110,33 @@ public class AgentService {
                     a.getName(),
                     a.isEnabled(),
                     a.getLastSeenAt(),
-                    a.getLastSeenAt() != null
-                        && a.getLastSeenAt().isAfter(now.minus(ONLINE_WINDOW)),
+                    isOnline(a.getLastSeenAt()),
                     a.getEnvironments().stream()
-                        .filter(
-                            e ->
-                                repositoryId != null
-                                    && repositoryId.equals(e.getRepository().getRepositoryId()))
+                        .filter(e -> inRepository(e, repositoryId))
                         .map(Environment::getId)
                         .collect(Collectors.toSet())))
         .toList();
+  }
+
+  /** Whether contact at {@code lastSeenAt} is recent enough to count as online. */
+  public boolean isOnline(OffsetDateTime lastSeenAt) {
+    return lastSeenAt != null && lastSeenAt.isAfter(OffsetDateTime.now().minus(offlineAfter));
+  }
+
+  private static boolean inRepository(Environment environment, Long repositoryId) {
+    return repositoryId != null
+        && repositoryId.equals(environment.getRepository().getRepositoryId());
+  }
+
+  /** The agent, unless it serves an environment of another repository (403). */
+  private Agent findManageable(Long id) {
+    Agent agent = find(id);
+    Long repositoryId = RepositoryContext.getRepositoryId();
+    if (agent.getEnvironments().stream().anyMatch(e -> !inRepository(e, repositoryId))) {
+      throw new ResponseStatusException(
+          HttpStatus.FORBIDDEN, "The agent belongs to another repository.");
+    }
+    return agent;
   }
 
   /** Records contact, writing at most once per {@link #LAST_SEEN_WRITE_INTERVAL}. */

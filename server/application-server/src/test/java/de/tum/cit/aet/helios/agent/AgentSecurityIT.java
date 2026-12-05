@@ -184,7 +184,12 @@ class AgentSecurityIT extends HeliosIntegrationTest {
   void poll_withDisabledAgent_unauthorized() throws Exception {
     String token = register(newEnrollmentToken());
     Agent agent = agentRepository.findAll().getFirst();
-    agentService.setEnabled(agent.getId(), false);
+    RepositoryContext.setRepositoryId(String.valueOf(REPO_A));
+    try {
+      agentService.setEnabled(agent.getId(), false);
+    } finally {
+      RepositoryContext.clear();
+    }
     mockMvc
         .perform(post("/api/agent/poll").header("Authorization", "Bearer " + token))
         .andExpect(status().isUnauthorized());
@@ -356,5 +361,69 @@ class AgentSecurityIT extends HeliosIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"environmentIds\":[" + ENV_A2 + "]}"))
         .andExpect(status().isOk());
+  }
+
+  @Test
+  void admin_ofOtherRepository_cannotSeeOrManageAgent_forbidden() throws Exception {
+    createAgent("a-agent", Set.of(ENV_A1));
+    Long id = agentRepository.findAll().getFirst().getId();
+
+    mockMvc
+        .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_B)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
+    mockMvc
+        .perform(
+            put("/api/agents/{id}/enabled", id)
+                .with(admin())
+                .header(X_REPOSITORY_ID, String.valueOf(REPO_B))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"enabled\":false}"))
+        .andExpect(status().isForbidden());
+    mockMvc
+        .perform(
+            put("/api/agents/{id}/environments", id)
+                .with(admin())
+                .header(X_REPOSITORY_ID, String.valueOf(REPO_B))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"environmentIds\":[" + ENV_B1 + "]}"))
+        .andExpect(status().isForbidden());
+    assertThat(agentRepository.findAll().getFirst().isEnabled()).isTrue();
+  }
+
+  @Test
+  void admin_agentWithoutEnvironments_isVisibleAndClaimableByAnyRepository() throws Exception {
+    createAgent("free", Set.of());
+    Long id = agentRepository.findAll().getFirst().getId();
+
+    mockMvc
+        .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_B)))
+        .andExpect(jsonPath("$.length()").value(1));
+    mockMvc
+        .perform(
+            put("/api/agents/{id}/environments", id)
+                .with(admin())
+                .header(X_REPOSITORY_ID, String.valueOf(REPO_B))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"environmentIds\":[" + ENV_B1 + "]}"))
+        .andExpect(status().isOk());
+    // now claimed by repository B: gone from A's list
+    mockMvc
+        .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_A)))
+        .andExpect(jsonPath("$.length()").value(0));
+  }
+
+  @Test
+  void list_online_followsOfflineAfterDefault() throws Exception {
+    createAgent("a-agent", Set.of(ENV_A1));
+    JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+    jdbc.update("UPDATE agent SET last_seen_at = ?", OffsetDateTime.now().minusSeconds(30));
+    mockMvc
+        .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_A)))
+        .andExpect(jsonPath("$[0].online").value(true));
+    jdbc.update("UPDATE agent SET last_seen_at = ?", OffsetDateTime.now().minusSeconds(90));
+    mockMvc
+        .perform(get("/api/agents").with(admin()).header(X_REPOSITORY_ID, String.valueOf(REPO_A)))
+        .andExpect(jsonPath("$[0].online").value(false));
   }
 }
