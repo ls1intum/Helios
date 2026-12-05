@@ -608,7 +608,7 @@ public class DeploymentService {
    * it notices. As on the GitHub path, the environment lock is left as it is.
    *
    * @throws ResponseStatusException 404 for a deployment of another repository, 409 when the
-   *     deployment already reached a terminal state
+   *     deployment is not an agent deployment or already reached a terminal state
    */
   @Transactional
   public void cancelAgentDeployment(Long heliosDeploymentId) {
@@ -618,6 +618,10 @@ public class DeploymentService {
             .filter(this::belongsToCurrentRepository)
             .orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+    if (!isAgentDeployment(deployment)) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Only deployments to agent environments can be cancelled here");
+    }
     if (!canDeployToEnvironment(deployment.getEnvironment().getType())) {
       throw new SecurityException("Insufficient permissions to cancel this deployment");
     }
@@ -661,11 +665,17 @@ public class DeploymentService {
         && repositoryId.equals(deployment.getEnvironment().getRepository().getRepositoryId());
   }
 
+  private static boolean isAgentDeployment(HeliosDeployment deployment) {
+    return deployment.getEnvironment().getDeploymentMethod()
+        == Environment.DeploymentMethod.AGENT;
+  }
+
   /** Returns the stored playbook log of an agent deployment of the current repository. */
   public DeploymentLogResponse getAgentDeploymentLog(Long heliosDeploymentId) {
     heliosDeploymentRepository
         .findById(heliosDeploymentId)
         .filter(this::belongsToCurrentRepository)
+        .filter(DeploymentService::isAgentDeployment)
         .orElseThrow(
             () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
     List<DeploymentLogChunk> chunks =

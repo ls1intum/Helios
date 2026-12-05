@@ -866,6 +866,7 @@ public class DeploymentServiceTest {
 
   private void givenAgentDeployment(HeliosDeployment.Status status) {
     environment.setType(Environment.Type.TEST);
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(status);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -929,6 +930,7 @@ public class DeploymentServiceTest {
   @Test
   public void cancel_withoutDeployPermission_isRefused() {
     environment.setType(Environment.Type.PRODUCTION);
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -955,6 +957,22 @@ public class DeploymentServiceTest {
   }
 
   @Test
+  public void cancel_githubDeployment_returns409() {
+    environment.setType(Environment.Type.TEST);
+    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
+    when(heliosDeploymentRepository.findByIdForUpdate(1L))
+        .thenReturn(Optional.of(heliosDeployment));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
+    verify(heliosDeploymentRepository, never()).save(any());
+  }
+
+  @Test
   public void cancel_requestWithBothIds_isRejected() {
     var validator =
         jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
@@ -974,6 +992,7 @@ public class DeploymentServiceTest {
 
   @Test
   public void log_returnsChunksInOrder() {
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(List.of(chunk(0, "first"), chunk(1, "second")));
@@ -986,6 +1005,7 @@ public class DeploymentServiceTest {
 
   @Test
   public void log_reportsTruncationWhenMarkerPresent() {
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(
@@ -997,6 +1017,19 @@ public class DeploymentServiceTest {
   @Test
   public void log_ofAnotherRepository_returns404() {
     gitRepository.setRepositoryId(2L);
+    when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.getAgentDeploymentLog(1L));
+
+    assertEquals(HttpStatus.NOT_FOUND, e.getStatusCode());
+    verify(logChunkRepository, never()).findByDeploymentIdOrderBySeq(any());
+  }
+
+  @Test
+  public void log_ofGithubDeployment_returns404() {
+    environment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
 
     ResponseStatusException e =
