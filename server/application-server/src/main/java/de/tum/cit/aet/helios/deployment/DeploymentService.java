@@ -7,6 +7,8 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import de.tum.cit.aet.helios.agent.Agent;
 import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequest;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequestRepository;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistoryRepository;
@@ -21,6 +23,7 @@ import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
+import de.tum.cit.aet.helios.user.UserRepository;
 import de.tum.cit.aet.helios.workflow.Workflow;
 import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -64,6 +67,8 @@ public class DeploymentService {
   private final HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   private final WorkflowRunRepository workflowRunRepository;
   private final AgentRepository agentRepository;
+  private final DeploymentApprovalRequestRepository approvalRequestRepository;
+  private final UserRepository userRepository;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -187,6 +192,17 @@ public class DeploymentService {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
     }
+    // Approvals for agent deployments are recorded in Helios, so each reviewer needs a row.
+    // Team-only rules cannot be expanded to members yet, so they are refused up front.
+    environmentService
+        .resolveReviewers(environment.getId())
+        .filter(reviewers -> reviewers.userLogins().isEmpty())
+        .ifPresent(
+            reviewers -> {
+              throw new ResponseStatusException(
+                  HttpStatus.CONFLICT,
+                  "Required reviewers must be explicit users for agent environments.");
+            });
   }
 
   private void queueAgentDeployment(Environment environment, DeployRequest deployRequest) {
@@ -197,12 +213,31 @@ public class DeploymentService {
             deployRequest.commitSha());
 
     // Agents claim QUEUED only; WAITING holds the job until it is approved (reviewers required).
+    Optional<EnvironmentService.ReviewerResolution> reviewers =
+        environmentService.resolveReviewers(environment.getId());
     HeliosDeployment.Status initialStatus =
-        environmentService.resolveReviewers(environment.getId()).isPresent()
-            ? HeliosDeployment.Status.WAITING
-            : HeliosDeployment.Status.QUEUED;
-    createHeliosDeployment(environment, deployRequest, optionalPullRequest, initialStatus);
+        reviewers.isPresent() ? HeliosDeployment.Status.WAITING : HeliosDeployment.Status.QUEUED;
+    HeliosDeployment created =
+        createHeliosDeployment(environment, deployRequest, optionalPullRequest, initialStatus);
+    reviewers.ifPresent(resolution -> createPendingApprovals(created, resolution));
     environmentService.markStatusAsChanged(environment);
+  }
+
+  private void createPendingApprovals(
+      HeliosDeployment deployment, EnvironmentService.ReviewerResolution reviewers) {
+    String creatorLogin =
+        deployment.getCreator() != null ? deployment.getCreator().getLogin() : null;
+    for (String reviewerLogin : reviewers.userLogins()) {
+      if (reviewers.preventSelfReview() && reviewerLogin.equals(creatorLogin)) {
+        continue;
+      }
+      DeploymentApprovalRequest row = new DeploymentApprovalRequest();
+      row.setHeliosDeployment(deployment);
+      row.setReviewerLogin(reviewerLogin);
+      row.setReviewer(userRepository.findByLoginIgnoreCase(reviewerLogin).orElse(null));
+      row.setState(DeploymentApprovalRequest.State.PENDING);
+      approvalRequestRepository.save(row);
+    }
   }
 
   private Environment lockEnvironment(Environment environment) {

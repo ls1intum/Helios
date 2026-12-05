@@ -17,6 +17,8 @@ import de.tum.cit.aet.helios.agent.Agent;
 import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.branch.BranchService;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequest;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequestRepository;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistoryRepository;
@@ -70,6 +72,8 @@ public class DeploymentServiceTest {
   @Mock private HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   @Mock private WorkflowRunRepository workflowRunRepository;
   @Mock private AgentRepository agentRepository;
+  @Mock private DeploymentApprovalRequestRepository approvalRequestRepository;
+  @Mock private de.tum.cit.aet.helios.user.UserRepository userRepository;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -329,6 +333,48 @@ public class DeploymentServiceTest {
     assertEquals(HeliosDeployment.Status.QUEUED, captor.getValue().getStatus());
     assertEquals(VALID_SHA, captor.getValue().getSha());
     verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+  }
+
+  @Test
+  public void deploy_agentMethod_withReviewers_createsPendingApprovalRows() throws Exception {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L))
+        .thenReturn(
+            Optional.of(
+                new EnvironmentService.ReviewerResolution(
+                    false, java.util.Set.of("alice"), java.util.Set.of())));
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+    when(userRepository.findByLoginIgnoreCase("alice"))
+        .thenReturn(Optional.of(new de.tum.cit.aet.helios.user.User()));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    ArgumentCaptor<DeploymentApprovalRequest> captor =
+        ArgumentCaptor.forClass(DeploymentApprovalRequest.class);
+    verify(approvalRequestRepository).save(captor.capture());
+    assertEquals("alice", captor.getValue().getReviewerLogin());
+    assertEquals(DeploymentApprovalRequest.State.PENDING, captor.getValue().getState());
+  }
+
+  @Test
+  public void deploy_agentMethod_teamOnlyReviewers_conflictsBeforeLockOrWrite() throws Exception {
+    arrangeAgentEnvironment(true);
+    environment.setType(Environment.Type.TEST);
+    when(environmentService.resolveReviewers(1L))
+        .thenReturn(
+            Optional.of(
+                new EnvironmentService.ReviewerResolution(
+                    false, java.util.Set.of(), java.util.Set.of("core-team"))));
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
   }
 
   @Test

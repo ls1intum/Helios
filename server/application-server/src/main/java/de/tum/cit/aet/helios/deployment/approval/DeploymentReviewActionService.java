@@ -15,7 +15,10 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -43,6 +46,12 @@ public class DeploymentReviewActionService {
   private final DeploymentApprovalRequestRepository approvalRequestRepository;
   private final EnvironmentService environmentService;
   private final GitHubService gitHubService;
+
+  static final String TUM_AUTHORITY = "ROLE_TUM";
+
+  /** Agent deployments may only be reviewed by holders of {@code ROLE_TUM} when this is on. */
+  @Value("${helios.deployment.require-tum:true}")
+  private boolean requireTum = true;
 
   /**
    * The {@code noRollbackFor = ResponseStatusException.class} is load-bearing: when GitHub
@@ -85,8 +94,12 @@ public class DeploymentReviewActionService {
                     new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Deployment not found: " + heliosDeploymentId));
 
+    Environment environment = deployment.getEnvironment();
+    boolean agentDeployment =
+        environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
+
     Long workflowRunId = deployment.getWorkflowRunId();
-    if (workflowRunId == null) {
+    if (!agentDeployment && workflowRunId == null) {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Deployment is not yet linked to a GitHub workflow run.");
     }
@@ -98,7 +111,6 @@ public class DeploymentReviewActionService {
           HttpStatus.CONFLICT, "This deployment has already been resolved.");
     }
 
-    Environment environment = deployment.getEnvironment();
     ReviewerResolution reviewers =
         environmentService
             .resolveReviewers(environment.getId())
@@ -126,6 +138,10 @@ public class DeploymentReviewActionService {
         && currentLogin.equals(deployment.getCreator().getLogin())) {
       throw new ResponseStatusException(
           HttpStatus.FORBIDDEN, "Self-review is prevented for this environment.");
+    }
+
+    if (agentDeployment) {
+      return reviewAgentDeployment(deployment, existing, currentUser, approve);
     }
 
     String repoNameWithOwner = environment.getRepository().getNameWithOwner();
@@ -199,6 +215,59 @@ public class DeploymentReviewActionService {
         approve ? "approved" : "declined",
         currentLogin);
     return reviewerRow;
+  }
+
+  /**
+   * Agent deployments have no GitHub workflow run, so the decision lives purely in Helios: approve
+   * releases the job to the agents (QUEUED), decline cancels it. Eligibility, self-review and the
+   * already-resolved checks have run in {@link #review} before this is reached.
+   */
+  private DeploymentApprovalRequest reviewAgentDeployment(
+      HeliosDeployment deployment,
+      List<DeploymentApprovalRequest> existing,
+      User currentUser,
+      boolean approve) {
+    if (requireTum && !hasAuthority(TUM_AUTHORITY)) {
+      throw new ResponseStatusException(
+          HttpStatus.FORBIDDEN, "Only TUM members can review agent deployments.");
+    }
+    if (deployment.getStatus() != HeliosDeployment.Status.WAITING) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "This deployment is no longer waiting for approval.");
+    }
+
+    OffsetDateTime now = OffsetDateTime.now();
+    DeploymentApprovalRequest reviewerRow = findOrCreateForReviewer(deployment, currentUser);
+    reviewerRow.setState(
+        approve
+            ? DeploymentApprovalRequest.State.APPROVED
+            : DeploymentApprovalRequest.State.DECLINED);
+    reviewerRow.setVia(DeploymentApprovalRequest.Via.IN_APP);
+    reviewerRow.setRespondedAt(now);
+    approvalRequestRepository.save(reviewerRow);
+
+    consumeSiblingPendingRows(existing, reviewerRow.getId());
+
+    // A declined GitHub deployment is likewise only moved to a terminal status; the environment
+    // lock is not touched here, so it is left as it is for agent deployments too.
+    deployment.setStatus(
+        approve ? HeliosDeployment.Status.QUEUED : HeliosDeployment.Status.CANCELLED);
+    deployment.setStatusUpdatedAt(now);
+    heliosDeploymentRepository.save(deployment);
+
+    log.info(
+        "Agent deployment {} {} by @{} via Helios.",
+        deployment.getId(),
+        approve ? "approved" : "declined",
+        currentUser.getLogin());
+    return reviewerRow;
+  }
+
+  private static boolean hasAuthority(String authority) {
+    Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+    return authentication != null
+        && authentication.getAuthorities().stream()
+            .anyMatch(a -> authority.equals(a.getAuthority()));
   }
 
   private DeploymentApprovalRequest findOrCreateForReviewer(
