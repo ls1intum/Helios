@@ -12,6 +12,8 @@ public interface DeploymentLogChunkRepository extends JpaRepository<DeploymentLo
 
   Optional<DeploymentLogChunk> findTopByDeploymentIdOrderBySeqDesc(Long deploymentId);
 
+  boolean existsByDeploymentIdAndText(Long deploymentId, String text);
+
   @Query(
       "SELECT COALESCE(SUM(LENGTH(c.text)), 0) FROM DeploymentLogChunk c "
           + "WHERE c.deployment.id = :deploymentId")

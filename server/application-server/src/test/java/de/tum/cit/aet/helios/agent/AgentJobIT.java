@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import de.tum.cit.aet.helios.HeliosIntegrationTest;
 import de.tum.cit.aet.helios.agent.dto.JobDto;
+import de.tum.cit.aet.helios.deployment.DeploymentException;
 import de.tum.cit.aet.helios.deployment.DeploymentService;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
@@ -435,7 +436,7 @@ class AgentJobIT extends HeliosIntegrationTest {
             () ->
                 ReflectionTestUtils.invokeMethod(
                     environmentService, "validateNoBlockingActiveDeployment", env))
-        .isNotNull();
+        .isInstanceOf(DeploymentException.class);
 
     timeoutService.failSilentAgentJobs();
 
@@ -476,5 +477,81 @@ class AgentJobIT extends HeliosIntegrationTest {
         .andExpect(jsonPath("$[?(@.name=='env-1')].agentOnline", contains(true)))
         .andExpect(jsonPath("$[?(@.name=='env-2')].agentOnline", contains(false)))
         .andExpect(jsonPath("$[?(@.name=='env-gh')].agentOnline", contains(nullValue())));
+  }
+
+  // ---- fix round 1 ----
+
+  @Test
+  void timeout_doesNotOverwriteStatusReportedAfterCandidateRead() {
+    long id = runningJob();
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(11),
+        agent1.getId());
+    // the agent's report commits after the sweep read its candidates, before the locked re-check
+    jdbc.update("UPDATE helios_deployment SET status = 'DEPLOYMENT_SUCCESS' WHERE id = ?", id);
+
+    timeoutService.failIfStillSilent(id, OffsetDateTime.now().minusMinutes(10));
+
+    assertThat(statusOf(id)).isEqualTo("DEPLOYMENT_SUCCESS");
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM deployment_log_chunk", Long.class))
+        .isZero();
+  }
+
+  @Test
+  void timeout_doesNotFailJobWhenAgentWasSeenAfterCandidateRead() {
+    long id = runningJob();
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = now() WHERE id = ?", agent1.getId());
+
+    timeoutService.failIfStillSilent(id, OffsetDateTime.now().minusMinutes(10));
+
+    assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
+  }
+
+  @Test
+  void statusSuccess_doesNotBumpOrCheckEnvironmentVersion() throws Exception {
+    long id = runningJob();
+    jdbc.update("UPDATE environment SET version = 7 WHERE id = ?", ENV_1);
+    reportStatus(token1, id, "DEPLOYMENT_SUCCESS").andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT version FROM environment WHERE id = ?", Integer.class, ENV_1))
+        .isEqualTo(7);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT deployed_at FROM environment WHERE id = ?", OffsetDateTime.class, ENV_1))
+        .isNotNull();
+  }
+
+  @Test
+  void log_afterSystemLineOnTruncatedLog_addsNoSecondMarker() throws Exception {
+    long id = runningJob();
+    jdbc.update(
+        "INSERT INTO deployment_log_chunk (deployment_id, seq, text, created_at) "
+            + "VALUES (?, 0, repeat('x', ?), now())",
+        id,
+        CAP - 10);
+    log(token1, id, "[\"" + "y".repeat(100) + "\"]").andExpect(status().isOk());
+    jobService.appendSystemLine(id, "agent went silent");
+    log(token1, id, "[\"more\"]").andExpect(status().isOk());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM deployment_log_chunk WHERE deployment_id = ? AND text = ?",
+                Integer.class,
+                id,
+                AgentJobService.TRUNCATION_MARKER))
+        .isEqualTo(1);
+  }
+
+  @Test
+  void log_forTerminalJob_isIgnoredWithOk() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+    log(token1, id, "[\"late\"]")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.cancelRequested", is(false)));
+    assertThat(jdbc.queryForObject("SELECT count(*) FROM deployment_log_chunk", Long.class))
+        .isZero();
   }
 }

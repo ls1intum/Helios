@@ -136,11 +136,22 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
   Optional<HeliosDeployment> findNextQueuedForUpdate(
       @Param("environmentIds") Collection<Long> environmentIds);
 
-  /** Running agent deployments whose agent has not been in contact since {@code threshold}. */
+  /** Ids of running agent deployments whose agent has not been in contact since the threshold. */
   @Query(
-      "SELECT hd FROM HeliosDeployment hd JOIN FETCH hd.agent a "
+      "SELECT hd.id FROM HeliosDeployment hd JOIN hd.agent a "
           + "WHERE hd.status = 'IN_PROGRESS' "
           + "AND (a.lastSeenAt IS NULL OR a.lastSeenAt < :threshold)")
-  List<HeliosDeployment> findInProgressOfSilentAgents(
-      @Param("threshold") OffsetDateTime threshold);
+  List<Long> findIdsInProgressOfSilentAgents(@Param("threshold") OffsetDateTime threshold);
+
+  /**
+   * Locks the deployment if it is still running and its agent still silent. The conditions are
+   * evaluated by the locking query itself, so they reflect what other transactions committed.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT hd FROM HeliosDeployment hd JOIN hd.agent a "
+          + "WHERE hd.id = :id AND hd.status = 'IN_PROGRESS' "
+          + "AND (a.lastSeenAt IS NULL OR a.lastSeenAt < :threshold)")
+  Optional<HeliosDeployment> findSilentInProgressForUpdate(
+      @Param("id") Long id, @Param("threshold") OffsetDateTime threshold);
 }

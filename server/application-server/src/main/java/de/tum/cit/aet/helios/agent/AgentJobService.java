@@ -3,6 +3,7 @@ package de.tum.cit.aet.helios.agent;
 import de.tum.cit.aet.helios.agent.dto.CancelFlagResponse;
 import de.tum.cit.aet.helios.agent.dto.JobDto;
 import de.tum.cit.aet.helios.environment.Environment;
+import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
@@ -42,6 +43,7 @@ public class AgentJobService {
   private final DeploymentLogChunkRepository logChunkRepository;
   private final AgentRepository agentRepository;
   private final EnvironmentService environmentService;
+  private final EnvironmentRepository environmentRepository;
 
   /**
    * Hands the oldest queued job of the agent's environments to the agent. Exclusive: the row is
@@ -80,8 +82,9 @@ public class AgentJobService {
     if (deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS) {
       deployment.setStatus(terminal);
       if (terminal == HeliosDeployment.Status.DEPLOYMENT_SUCCESS) {
+        // Targeted updates: the environment is versioned and must not fail on concurrent changes.
         Environment environment = deployment.getEnvironment();
-        environment.setDeployedAt(OffsetDateTime.now());
+        environmentRepository.updateDeployedAt(environment.getId(), OffsetDateTime.now());
         environmentService.markStatusAsChanged(environment);
       }
     } else if (deployment.getStatus() != terminal) {
@@ -103,13 +106,16 @@ public class AgentJobService {
     }
     HeliosDeployment deployment = findOwned(agent, jobId);
 
-    if (deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS) {
-      // Keeps the 20-minute staleness rule from marking a long, quiet job UNKNOWN.
-      OffsetDateTime now = OffsetDateTime.now();
-      OffsetDateTime updated = deployment.getStatusUpdatedAt();
-      if (updated == null || updated.isBefore(now.minus(AgentService.LAST_SEEN_WRITE_INTERVAL))) {
-        deployment.setStatusUpdatedAt(now);
-      }
+    if (deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS) {
+      // Finished (or never started) job: output is dropped, the call still succeeds so an agent
+      // re-sending buffered output does not fail.
+      return new CancelFlagResponse(deployment.isCancelRequested());
+    }
+    // Keeps the 20-minute staleness rule from marking a long, quiet job UNKNOWN.
+    OffsetDateTime now = OffsetDateTime.now();
+    OffsetDateTime updated = deployment.getStatusUpdatedAt();
+    if (updated == null || updated.isBefore(now.minus(AgentService.LAST_SEEN_WRITE_INTERVAL))) {
+      deployment.setStatusUpdatedAt(now);
     }
     if (!lines.isEmpty()) {
       store(deployment, text);
@@ -119,21 +125,21 @@ public class AgentJobService {
 
   /** Appends a line written by Helios itself (not subject to the size cap). */
   @Transactional
-  public void appendSystemLine(HeliosDeployment deployment, String line) {
+  public void appendSystemLine(Long deploymentId, String line) {
     int next =
         logChunkRepository
-            .findTopByDeploymentIdOrderBySeqDesc(deployment.getId())
+            .findTopByDeploymentIdOrderBySeqDesc(deploymentId)
             .map(c -> c.getSeq() + 1)
             .orElse(0);
-    saveChunk(deployment, next, line);
+    saveChunk(deploymentRepository.getReferenceById(deploymentId), next, line);
   }
 
   private void store(HeliosDeployment deployment, String text) {
-    Optional<DeploymentLogChunk> last =
-        logChunkRepository.findTopByDeploymentIdOrderBySeqDesc(deployment.getId());
-    if (last.isPresent() && TRUNCATION_MARKER.equals(last.get().getText())) {
+    if (logChunkRepository.existsByDeploymentIdAndText(deployment.getId(), TRUNCATION_MARKER)) {
       return; // already truncated: drop further output
     }
+    Optional<DeploymentLogChunk> last =
+        logChunkRepository.findTopByDeploymentIdOrderBySeqDesc(deployment.getId());
     int next = last.map(c -> c.getSeq() + 1).orElse(0);
     long stored = logChunkRepository.sumLengthByDeploymentId(deployment.getId());
     long remaining = MAX_STORED_CHARS - stored;
