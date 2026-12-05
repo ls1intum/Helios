@@ -36,9 +36,11 @@ public class Agent {
   private String name;
 
   @Column(name = "enrollment_token_hash")
+  @ToString.Exclude
   private String enrollmentTokenHash;
 
   @Column(name = "token_hash")
+  @ToString.Exclude
   private String tokenHash;
 
   @Column(nullable = false)
