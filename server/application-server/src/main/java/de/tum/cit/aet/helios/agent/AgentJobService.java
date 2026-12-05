@@ -33,6 +33,12 @@ public class AgentJobService {
 
   public static final String TRUNCATION_MARKER = "[log truncated: size limit reached]";
 
+  /** Stored in place of a NUL character (U+FFFD REPLACEMENT CHARACTER). */
+  static final char NUL_REPLACEMENT = 0xFFFD;
+
+  /** Log line written when a polling agent still holds a running job. */
+  public static final String ABANDONED_LINE = "agent restarted; job abandoned";
+
   private static final Set<HeliosDeployment.Status> TERMINAL_STATUSES =
       Set.of(
           HeliosDeployment.Status.DEPLOYMENT_SUCCESS,
@@ -48,9 +54,15 @@ public class AgentJobService {
   /**
    * Hands the oldest queued job of the agent's environments to the agent. Exclusive: the row is
    * locked with SKIP LOCKED, so concurrent callers never get the same job.
+   *
+   * <p>An agent runs one job at a time and never polls while it runs one, so a job it still holds
+   * as running was abandoned (the agent crashed or restarted mid-job): it is failed first, which
+   * frees the environment instead of blocking it until the silence timeout, which a restarted
+   * agent never reaches.
    */
   @Transactional
   public Optional<JobDto> claimNext(Agent agent) {
+    failAbandonedJobs(agent);
     // The agent attribute is detached and its environments are lazy: query the ids.
     List<Long> environmentIds = agentRepository.findEnvironmentIds(agent.getId());
     if (environmentIds.isEmpty()) {
@@ -68,6 +80,14 @@ public class AgentJobService {
                   deployment.getSha(),
                   requesterOf(deployment));
             });
+  }
+
+  private void failAbandonedJobs(Agent agent) {
+    for (HeliosDeployment abandoned :
+        deploymentRepository.findInProgressOfAgentForUpdate(agent.getId())) {
+      abandoned.setStatus(HeliosDeployment.Status.FAILED);
+      appendSystemLine(abandoned.getId(), ABANDONED_LINE);
+    }
   }
 
   /**
@@ -89,17 +109,21 @@ public class AgentJobService {
           HttpStatus.BAD_REQUEST, "Status must be DEPLOYMENT_SUCCESS, FAILED or CANCELLED.");
     }
     HeliosDeployment deployment = findOwned(agent, jobId);
-    if (deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS) {
-      deployment.setStatus(terminal);
-      if (terminal == HeliosDeployment.Status.DEPLOYMENT_SUCCESS) {
-        // Targeted updates: the environment is versioned and must not fail on concurrent changes.
-        Environment environment = deployment.getEnvironment();
-        environmentRepository.updateDeployedAt(environment.getId(), OffsetDateTime.now());
-        environmentService.markStatusAsChanged(environment);
+    if (deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS) {
+      if (deployment.getStatus() != terminal) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "The job already finished with status " + deployment.getStatus());
       }
-    } else if (deployment.getStatus() != terminal) {
-      throw new ResponseStatusException(
-          HttpStatus.CONFLICT, "The job already finished with status " + deployment.getStatus());
+      // Repeated report of a finished job: nothing may run for it any more.
+      return new CancelFlagResponse(true);
+    }
+    deployment.setStatus(terminal);
+    if (terminal == HeliosDeployment.Status.DEPLOYMENT_SUCCESS) {
+      // Targeted updates: the environment is versioned and must not fail on concurrent changes.
+      Environment environment = deployment.getEnvironment();
+      environmentRepository.updateDeployedAt(environment.getId(), OffsetDateTime.now());
+      environmentService.markStatusAsChanged(environment);
     }
     return new CancelFlagResponse(deployment.isCancelRequested());
   }
@@ -117,9 +141,10 @@ public class AgentJobService {
     HeliosDeployment deployment = findOwned(agent, jobId);
 
     if (deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS) {
-      // Finished (or never started) job: output is dropped, the call still succeeds so an agent
-      // re-sending buffered output does not fail.
-      return new CancelFlagResponse(deployment.isCancelRequested());
+      // Finished job (for example failed by the silence timeout while the agent was cut off):
+      // output is dropped, the call still succeeds so an agent re-sending buffered output does not
+      // fail, and the agent is told to stop, since nothing may run for this job any more.
+      return new CancelFlagResponse(true);
     }
     // Keeps the 20-minute staleness rule from marking a long, quiet job UNKNOWN.
     OffsetDateTime now = OffsetDateTime.now();
@@ -128,7 +153,7 @@ public class AgentJobService {
       deployment.setStatusUpdatedAt(now);
     }
     if (!lines.isEmpty()) {
-      store(deployment, text);
+      store(deployment, withoutNul(text));
     }
     return new CancelFlagResponse(deployment.isCancelRequested());
   }
@@ -142,6 +167,11 @@ public class AgentJobService {
             .map(c -> c.getSeq() + 1)
             .orElse(0);
     saveChunk(deploymentRepository.getReferenceById(deploymentId), next, line);
+  }
+
+  /** PostgreSQL text cannot hold NUL characters, so they are replaced before storing. */
+  static String withoutNul(String text) {
+    return text.indexOf('\0') < 0 ? text : text.replace('\0', NUL_REPLACEMENT);
   }
 
   private void store(HeliosDeployment deployment, String text) {

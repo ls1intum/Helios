@@ -92,8 +92,7 @@ public class DeploymentReviewActionService {
                         HttpStatus.NOT_FOUND, "Deployment not found: " + heliosDeploymentId));
 
     Environment environment = deployment.getEnvironment();
-    boolean agentDeployment =
-        environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
+    boolean agentDeployment = deployment.isAgentDeployment();
 
     Long workflowRunId = deployment.getWorkflowRunId();
     if (!agentDeployment && workflowRunId == null) {

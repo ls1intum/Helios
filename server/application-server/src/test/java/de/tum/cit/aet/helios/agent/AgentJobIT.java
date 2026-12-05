@@ -103,17 +103,30 @@ class AgentJobIT extends HeliosIntegrationTest {
   }
 
   private long insertDeployment(long environmentId, String status, OffsetDateTime createdAt) {
+    return insertDeployment(environmentId, status, createdAt, "AGENT");
+  }
+
+  private long insertDeployment(
+      long environmentId, String status, OffsetDateTime createdAt, String method) {
     return jdbc.queryForObject(
         "INSERT INTO helios_deployment (environment_id, triggering_user, status, "
-            + "status_updated_at, created_at, updated_at, sha, branch_name) "
-            + "VALUES (?, 'user-1', ?, ?, ?, ?, ?, 'main') RETURNING id",
+            + "status_updated_at, created_at, updated_at, sha, branch_name, deployment_method) "
+            + "VALUES (?, 'user-1', ?, ?, ?, ?, ?, 'main', ?) RETURNING id",
         Long.class,
         environmentId,
         status,
         createdAt,
         createdAt,
         createdAt,
-        SHA);
+        SHA,
+        method);
+  }
+
+  private List<String> logOf(long id) {
+    return jdbc.queryForList(
+        "SELECT text FROM deployment_log_chunk WHERE deployment_id = ? ORDER BY seq",
+        String.class,
+        id);
   }
 
   /** An IN_PROGRESS job already claimed by agent 1. */
@@ -546,13 +559,77 @@ class AgentJobIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void log_forTerminalJob_isIgnoredWithOk() throws Exception {
+  void log_forTerminalJob_isIgnoredWithOk_andTellsTheAgentToStop() throws Exception {
     long id = runningJob();
     reportStatus(token1, id, "FAILED").andExpect(status().isOk());
     log(token1, id, "[\"late\"]")
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.cancelRequested", is(false)));
+        .andExpect(jsonPath("$.cancelRequested", is(true)));
     assertThat(jdbc.queryForObject("SELECT count(*) FROM deployment_log_chunk", Long.class))
         .isZero();
+  }
+
+  // ---- final review fixes ----
+
+  @Test
+  void claim_neverTakesGithubMarkedQueuedRow_inAgentEnvironment() throws Exception {
+    long github =
+        insertDeployment(ENV_1, "QUEUED", OffsetDateTime.now().minusMinutes(5), "GITHUB");
+    poll(token1).andExpect(status().isNoContent());
+    assertThat(statusOf(github)).isEqualTo("QUEUED");
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT agent_id FROM helios_deployment WHERE id = ?", Long.class, github))
+        .isNull();
+
+    long agentRow = insertDeployment(ENV_1, "QUEUED");
+    poll(token1).andExpect(jsonPath("$.jobId", is((int) agentRow)));
+    assertThat(statusOf(github)).isEqualTo("QUEUED");
+  }
+
+  @Test
+  void poll_failsTheAgentsOwnAbandonedJob_andClaimsTheNext() throws Exception {
+    long abandoned = runningJob();
+    long othersRunning = insertDeployment(ENV_2, "IN_PROGRESS");
+    jdbc.update(
+        "UPDATE helios_deployment SET agent_id = (SELECT id FROM agent WHERE name = 'runner-2') "
+            + "WHERE id = ?",
+        othersRunning);
+    long queued = insertDeployment(ENV_1, "QUEUED");
+
+    poll(token1).andExpect(status().isOk()).andExpect(jsonPath("$.jobId", is((int) queued)));
+
+    assertThat(statusOf(abandoned)).isEqualTo("FAILED");
+    assertThat(logOf(abandoned)).containsExactly(AgentJobService.ABANDONED_LINE);
+    assertThat(statusOf(queued)).isEqualTo("IN_PROGRESS");
+    assertThat(statusOf(othersRunning)).isEqualTo("IN_PROGRESS");
+    assertThat(logOf(othersRunning)).isEmpty();
+  }
+
+  @Test
+  void poll_withoutQueuedJob_stillFreesTheEnvironmentOfAnAbandonedJob() throws Exception {
+    long abandoned = runningJob();
+    poll(token1).andExpect(status().isNoContent());
+    assertThat(statusOf(abandoned)).isEqualTo("FAILED");
+    Environment env = environmentRepository.findById(ENV_1).orElseThrow();
+    assertThat(canRedeploy(env)).isTrue();
+    // a late report of the restarted agent's old job is refused, not re-applied
+    reportStatus(token1, abandoned, "DEPLOYMENT_SUCCESS").andExpect(status().isConflict());
+  }
+
+  @Test
+  void log_withNulCharacter_isStored() throws Exception {
+    long id = runningJob();
+    log(token1, id, "[\"a\\u0000b\"]").andExpect(status().isOk());
+    assertThat(logOf(id)).containsExactly("a" + AgentJobService.NUL_REPLACEMENT + "b");
+  }
+
+  @Test
+  void status_repeatedForFinishedJob_tellsTheAgentToStop() throws Exception {
+    long id = runningJob();
+    reportStatus(token1, id, "FAILED").andExpect(jsonPath("$.cancelRequested", is(false)));
+    reportStatus(token1, id, "FAILED")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.cancelRequested", is(true)));
   }
 }

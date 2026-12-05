@@ -48,8 +48,10 @@ import org.kohsuke.github.GHRepository;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Log4j2
@@ -632,7 +634,9 @@ public class EnvironmentService {
                                     "Workflow not found with ID: " + workflowId));
                 environment.setDeploymentWorkflow(wf);
               }
-              if (environmentDto.deploymentMethod() != null) {
+              if (environmentDto.deploymentMethod() != null
+                  && environmentDto.deploymentMethod() != environment.getDeploymentMethod()) {
+                rejectMethodChangeWhileDeploymentActive(environment);
                 environment.setDeploymentMethod(environmentDto.deploymentMethod());
               }
               updateRequiredPreDeploymentWorkflows(environment, environmentDto);
@@ -840,7 +844,7 @@ public class EnvironmentService {
     }
 
     // Agent jobs are never aged out here; only the agent silence timeout ends them.
-    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+    if (deployment.isAgentDeployment()) {
       throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
     }
 
@@ -856,6 +860,22 @@ public class EnvironmentService {
 
     deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
     heliosDeploymentRepository.save(deployment);
+  }
+
+  /**
+   * Refuses to switch the deployment method while the latest deployment is still waiting, queued
+   * or running: it would be left to a path that no longer serves the environment.
+   */
+  private void rejectMethodChangeWhileDeploymentActive(Environment environment) {
+    heliosDeploymentRepository
+        .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+        .filter(deployment -> isActiveDeploymentStatus(deployment.getStatus()))
+        .ifPresent(
+            deployment -> {
+              throw new ResponseStatusException(
+                  HttpStatus.CONFLICT,
+                  "The deployment method cannot be changed while a deployment is active.");
+            });
   }
 
   private boolean isActiveDeploymentStatus(HeliosDeployment.Status status) {

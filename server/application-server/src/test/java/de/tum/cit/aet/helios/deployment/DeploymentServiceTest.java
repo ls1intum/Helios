@@ -949,6 +949,7 @@ public class DeploymentServiceTest {
   private void givenAgentDeployment(HeliosDeployment.Status status) {
     environment.setType(Environment.Type.TEST);
     environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(status);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -1010,9 +1011,26 @@ public class DeploymentServiceTest {
   }
 
   @Test
+  public void cancel_githubMarkedDeploymentInAgentEnvironment_returns409() {
+    // created before the environment switched to the agent method
+    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
+    when(heliosDeploymentRepository.findByIdForUpdate(1L))
+        .thenReturn(Optional.of(heliosDeployment));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class, () -> deploymentService.cancelAgentDeployment(1L));
+
+    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
+  }
+
+  @Test
   public void cancel_withoutDeployPermission_isRefused() {
     environment.setType(Environment.Type.PRODUCTION);
     environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -1075,6 +1093,7 @@ public class DeploymentServiceTest {
   @Test
   public void log_returnsChunksInOrder() {
     environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(List.of(chunk(0, "first"), chunk(1, "second")));
@@ -1088,6 +1107,7 @@ public class DeploymentServiceTest {
   @Test
   public void log_reportsTruncationWhenMarkerPresent() {
     environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(

@@ -94,10 +94,7 @@ public class GitHubDeploymentSyncService {
               .findTopByEnvironmentAndBranchNameOrderByCreatedAtDesc(
                   environment, deployment.getRef())
               // Agent deployments are driven by the agent only, never by GitHub events.
-              .filter(
-                  hd ->
-                      hd.getEnvironment().getDeploymentMethod()
-                          != Environment.DeploymentMethod.AGENT)
+              .filter(hd -> !hd.isAgentDeployment())
               .filter(
                   hd ->
                       hd.getWorkflowRunId() == null

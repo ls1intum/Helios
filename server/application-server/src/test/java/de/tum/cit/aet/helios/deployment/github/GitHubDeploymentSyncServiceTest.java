@@ -88,6 +88,7 @@ class GitHubDeploymentSyncServiceTest {
 
     HeliosDeployment agentDeployment = new HeliosDeployment();
     agentDeployment.setEnvironment(environment);
+    agentDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     agentDeployment.setBranchName("main");
     agentDeployment.setStatus(HeliosDeployment.Status.QUEUED);
     agentDeployment.setUpdatedAt(updatedAt.minusMinutes(1));

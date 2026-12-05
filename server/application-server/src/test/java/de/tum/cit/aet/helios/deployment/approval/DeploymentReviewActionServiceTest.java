@@ -550,8 +550,7 @@ class DeploymentReviewActionServiceTest {
     }
 
     void agentWaiting() {
-      when(heliosDeployment.getEnvironment().getDeploymentMethod())
-          .thenReturn(Environment.DeploymentMethod.AGENT);
+      heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
       heliosDeployment.setWorkflowRunId(null);
       heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
     }

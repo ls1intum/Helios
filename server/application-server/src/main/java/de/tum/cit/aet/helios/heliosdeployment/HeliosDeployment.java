@@ -133,6 +133,20 @@ public class HeliosDeployment {
   @Column(name = "cancel_requested", nullable = false)
   private boolean cancelRequested = false;
 
+  /**
+   * How this deployment is executed, copied from the environment when the deployment is created.
+   * Classifiers use this marker, never the environment's current method, so switching the method
+   * does not reclassify a deployment that is already in flight.
+   */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "deployment_method", nullable = false, length = 20)
+  private Environment.DeploymentMethod deploymentMethod = Environment.DeploymentMethod.GITHUB;
+
+  /** Whether this deployment is executed by a Helios Runner agent. */
+  public boolean isAgentDeployment() {
+    return deploymentMethod == Environment.DeploymentMethod.AGENT;
+  }
+
   // Enum to represent deployment status
   public enum Status {
     /** Deployment called and waiting GitHub webhook listener. */

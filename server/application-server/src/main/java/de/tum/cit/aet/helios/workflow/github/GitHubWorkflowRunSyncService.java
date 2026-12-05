@@ -1,5 +1,6 @@
 package de.tum.cit.aet.helios.workflow.github;
 
+import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.github.GitHubClientManager;
 import de.tum.cit.aet.helios.github.GitHubFacade;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
@@ -264,8 +265,10 @@ public class GitHubWorkflowRunSyncService {
     if (heliosDeploymentOpt.isEmpty()) {
       heliosDeploymentOpt =
           heliosDeploymentRepository
-              .findTopByBranchNameAndCreatedAtLessThanEqualOrderByCreatedAtDesc(
+              // Agent deployments never have a workflow run and must not be adopted by one.
+              .findTopByBranchNameAndDeploymentMethodAndCreatedAtLessThanEqualOrderByCreatedAtDesc(
                   workflowRun.getHeadBranch(),
+                  Environment.DeploymentMethod.GITHUB,
                   DateUtil.convertToOffsetDateTime(workflowRun.getRunStartedAt()))
               .filter(
                   hd ->

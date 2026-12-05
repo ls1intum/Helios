@@ -292,7 +292,12 @@ public class DeploymentService {
     heliosDeployment.setEnvironment(environment);
     heliosDeployment.setUser(authService.getUserId());
     heliosDeployment.setStatus(initialStatus);
-    heliosDeployment.setBranchName(this.getDeploymentWorkflowBranch(environment, deployRequest));
+    heliosDeployment.setDeploymentMethod(environment.getDeploymentMethod());
+    // An agent deployment runs no workflow, so it records the requested branch.
+    heliosDeployment.setBranchName(
+        environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT
+            ? deployRequest.branchName()
+            : this.getDeploymentWorkflowBranch(environment, deployRequest));
     heliosDeployment.setSourceBranchName(deployRequest.branchName());
     heliosDeployment.setSha(deployRequest.commitSha());
     heliosDeployment.setCreator(authService.getUserFromGithubId());
@@ -405,8 +410,9 @@ public class DeploymentService {
     }
 
     // Agent jobs end only by the agent's report or the agent silence timeout: a live, queued or
-    // awaiting-approval job always blocks and is never flipped to UNKNOWN here.
-    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+    // awaiting-approval job always blocks and is never flipped to UNKNOWN here. The deployment's
+    // own marker decides, not the environment's current method.
+    if (deployment.isAgentDeployment()) {
       return deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS
           && deployment.getStatus() != HeliosDeployment.Status.WAITING
           && deployment.getStatus() != HeliosDeployment.Status.QUEUED;
@@ -633,12 +639,12 @@ public class DeploymentService {
             .filter(this::belongsToCurrentRepository)
             .orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
-    if (!isAgentDeployment(deployment)) {
+    if (!deployment.isAgentDeployment()) {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Only deployments to agent environments can be cancelled here");
     }
     if (!canDeployToEnvironment(
-        deployment.getEnvironment().getType(), deployment.getEnvironment().getDeploymentMethod())) {
+        deployment.getEnvironment().getType(), deployment.getDeploymentMethod())) {
       throw new SecurityException("Insufficient permissions to cancel this deployment");
     }
 
@@ -681,17 +687,12 @@ public class DeploymentService {
         && repositoryId.equals(deployment.getEnvironment().getRepository().getRepositoryId());
   }
 
-  private static boolean isAgentDeployment(HeliosDeployment deployment) {
-    return deployment.getEnvironment().getDeploymentMethod()
-        == Environment.DeploymentMethod.AGENT;
-  }
-
   /** Returns the stored playbook log of an agent deployment of the current repository. */
   public DeploymentLogResponse getAgentDeploymentLog(Long heliosDeploymentId) {
     heliosDeploymentRepository
         .findById(heliosDeploymentId)
         .filter(this::belongsToCurrentRepository)
-        .filter(DeploymentService::isAgentDeployment)
+        .filter(HeliosDeployment::isAgentDeployment)
         .orElseThrow(
             () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
     List<DeploymentLogChunk> chunks =
