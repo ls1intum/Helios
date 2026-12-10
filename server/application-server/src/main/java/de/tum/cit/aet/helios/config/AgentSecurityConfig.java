@@ -10,7 +10,6 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
@@ -32,7 +31,9 @@ public class AgentSecurityConfig {
   @Order(1)
   public SecurityFilterChain agentFilterChain(HttpSecurity http) throws Exception {
     http.securityMatcher("/api/agent/**")
-        .csrf(AbstractHttpConfigurer::disable)
+        // CSRF does not apply: agents authenticate with a bearer token that browsers never send
+        // automatically.
+        .csrf(csrf -> csrf.ignoringRequestMatchers("/api/agent/**"))
         .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(
             auth ->
