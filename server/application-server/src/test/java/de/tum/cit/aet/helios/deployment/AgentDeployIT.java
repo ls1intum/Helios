@@ -260,7 +260,7 @@ class AgentDeployIT extends HeliosIntegrationTest {
         method);
   }
 
-  // ---- final review fixes ----
+  // ---- row marker, branch recording and method changes ----
 
   @Test
   void deploy_marksTheRowAgent_andRecordsTheRequestedBranch() {

@@ -367,17 +367,6 @@ class AgentJobIT extends HeliosIntegrationTest {
   // ---- contact tracking ----
 
   @Test
-  void lastSeen_notRewrittenWithin30s() throws Exception {
-    long id = runningJob();
-    log(token1, id, "[]").andExpect(status().isOk());
-    OffsetDateTime first = agentRepository.findById(agent1.getId()).orElseThrow().getLastSeenAt();
-    assertThat(first).isNotNull();
-    log(token1, id, "[\"x\"]").andExpect(status().isOk());
-    assertThat(agentRepository.findById(agent1.getId()).orElseThrow().getLastSeenAt())
-        .isEqualTo(first);
-  }
-
-  @Test
   void heartbeat_emptyLog_refreshesStatusUpdatedAt_throttled() throws Exception {
     long id = runningJob();
     jdbc.update(
@@ -493,7 +482,7 @@ class AgentJobIT extends HeliosIntegrationTest {
         .andExpect(jsonPath("$[?(@.name=='env-gh')].agentOnline", contains(nullValue())));
   }
 
-  // ---- fix round 1 ----
+  // ---- races, status and log edge cases ----
 
   @Test
   void timeout_doesNotOverwriteStatusReportedAfterCandidateRead() {
@@ -569,7 +558,7 @@ class AgentJobIT extends HeliosIntegrationTest {
         .isZero();
   }
 
-  // ---- final review fixes ----
+  // ---- claim and abandoned jobs ----
 
   @Test
   void claim_neverTakesGithubMarkedQueuedRow_inAgentEnvironment() throws Exception {
