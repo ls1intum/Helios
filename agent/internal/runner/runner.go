@@ -40,11 +40,15 @@ const truncatedSuffix = " ...[truncated]"
 type Result int
 
 const (
+	// Success means the playbook finished with exit code 0.
 	Success Result = iota
+	// Failed means the playbook could not be run or exited non-zero.
 	Failed
+	// Cancelled means the run was stopped on request.
 	Cancelled
 )
 
+// String returns the lower-case name of the result.
 func (r Result) String() string {
 	switch r {
 	case Success:
@@ -257,14 +261,14 @@ func isStrippedControl(r rune) bool {
 	return (r < 0x20 && r != '\t') || r == 0x7f
 }
 
-// cutPoint returns the largest n <= max such that b[:n] does not end inside
+// cutPoint returns the largest n <= limit such that b[:n] does not end inside
 // a UTF-8 sequence.
-func cutPoint(b []byte, max int) int {
-	if max <= 0 {
+func cutPoint(b []byte, limit int) int {
+	if limit <= 0 {
 		return 0
 	}
-	n := max
-	for n > 0 && n > max-utf8.UTFMax && !utf8.RuneStart(b[n]) {
+	n := limit
+	for n > 0 && n > limit-utf8.UTFMax && !utf8.RuneStart(b[n]) {
 		n--
 	}
 	return n

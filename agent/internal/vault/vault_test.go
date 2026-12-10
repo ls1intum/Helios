@@ -202,7 +202,7 @@ func TestVault_revokeFailureIsErrorWithoutToken(t *testing.T) {
 
 func TestVault_requestsAreBounded(t *testing.T) {
 	block := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		select {
 		case <-block:
 		case <-r.Context().Done():
@@ -224,13 +224,13 @@ func TestVault_requestsAreBounded(t *testing.T) {
 func TestVault_refusesRedirectToAnotherHost(t *testing.T) {
 	other := newFakeVault(t)
 	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, other.srv.URL+r.URL.Path, http.StatusTemporaryRedirect)
+		http.Redirect(w, r, other.srv.URL+r.URL.Path, http.StatusTemporaryRedirect) // nosemgrep: go.lang.security.injection.open-redirect.open-redirect (deliberate test redirect)
 	}))
 	t.Cleanup(redirector.Close)
 	// 127.0.0.1 and localhost are different hosts as far as a redirect is concerned.
 	target := strings.Replace(redirector.URL, "127.0.0.1", "localhost", 1)
 	redirector2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target+r.URL.Path, http.StatusPermanentRedirect)
+		http.Redirect(w, r, target+r.URL.Path, http.StatusPermanentRedirect) // nosemgrep: go.lang.security.injection.open-redirect.open-redirect (deliberate test redirect)
 	}))
 	t.Cleanup(redirector2.Close)
 

@@ -200,7 +200,7 @@ func testConfig(t *testing.T) config.Config {
 // testRevision is what the fake repository update reports.
 const testRevision = "fedcba9876543210fedcba9876543210fedcba98"
 
-func fakeUpdate(ctx context.Context, dir, branch string) (string, error) { return testRevision, nil }
+func fakeUpdate(_ context.Context, dir, branch string) (string, error) { return testRevision, nil }
 
 func fastOptions(run RunFunc) Options {
 	return Options{
@@ -250,7 +250,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 func neverRun(t *testing.T) RunFunc {
-	return func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+	return func(_ context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
 		t.Errorf("runner must not be called, got %+v", spec)
 		return runner.Failed, nil
 	}
@@ -322,7 +322,7 @@ func TestLoop_runsJobsSerially(t *testing.T) {
 	var active, maxActive, calls atomic.Int32
 	var specs []runner.RunSpec
 	var mu sync.Mutex
-	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+	run := func(_ context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
 		n := active.Add(1)
 		defer active.Add(-1)
 		if n > maxActive.Load() {

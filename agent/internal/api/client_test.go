@@ -33,7 +33,7 @@ func TestPoll_204ReturnsNilJob(t *testing.T) {
 }
 
 func TestPoll_200ReturnsJob(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"jobId":42,"environmentName":"env-a","commitSha":"0123456789abcdef0123456789abcdef01234567","requestedBy":"alice"}`)
 	}))

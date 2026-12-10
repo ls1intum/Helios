@@ -111,11 +111,11 @@ func waitRevoked(t *testing.T, v *fakeVault, n int) []string {
 func TestLoop_logsDeploymentRepositoryRevision(t *testing.T) {
 	var gotDir, gotBranch string
 	var mu sync.Mutex
-	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+	run := func(_ context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
 		return runner.Success, nil
 	}
 	opts := fastOptions(run)
-	opts.UpdateRepo = func(ctx context.Context, dir, branch string) (string, error) {
+	opts.UpdateRepo = func(_ context.Context, dir, branch string) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		gotDir, gotBranch = dir, branch
@@ -183,7 +183,7 @@ func TestLoop_revokesTokenAfterRun(t *testing.T) {
 	v := newFakeVault(t)
 	var spec runner.RunSpec
 	var mu sync.Mutex
-	run := func(ctx context.Context, s runner.RunSpec, logf func(string)) (runner.Result, error) {
+	run := func(_ context.Context, s runner.RunSpec, logf func(string)) (runner.Result, error) {
 		mu.Lock()
 		spec = s
 		mu.Unlock()
