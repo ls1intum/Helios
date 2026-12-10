@@ -5,7 +5,7 @@ import org.springframework.boot.gradle.tasks.run.BootRun
 buildscript {
     dependencies {
         classpath('org.postgresql:postgresql:42.7.15')
-        classpath('org.flywaydb:flyway-database-postgresql:13.13.0')
+        classpath('org.flywaydb:flyway-database-postgresql:13.14.0')
     }
 }
 
@@ -14,7 +14,7 @@ plugins {
     id 'io.freefair.lombok'
     id 'org.springdoc.openapi-gradle-plugin' version '2.1.0'
     id 'org.openapi.generator' version '7.28.0'
-    id 'org.flywaydb.flyway' version '13.13.0'
+    id 'org.flywaydb.flyway' version '13.14.0'
 }
 
 // The OpenAPI tasks boot the app against the in-memory H2 database, so H2 is
