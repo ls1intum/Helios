@@ -78,24 +78,14 @@ describe('AgentLogComponent', () => {
     expect(host().textContent).toContain('pulling image');
   });
 
-  it('stops polling once the deployment reaches a terminal status', async () => {
+  it.each(['SUCCESS', 'UNKNOWN'] as const)('stops polling once the deployment status is %s', async state => {
     await settle();
-    fixture.componentRef.setInput('state', 'SUCCESS');
-    await settle();
-    await vi.advanceTimersByTimeAsync(3000);
-    const afterTerminal = logRequests().length;
-    await vi.advanceTimersByTimeAsync(9000);
-    expect(logRequests().length).toBe(afterTerminal);
-  });
-
-  it('stops polling once the deployment status is unknown', async () => {
-    await settle();
-    fixture.componentRef.setInput('state', 'UNKNOWN');
+    fixture.componentRef.setInput('state', state);
     await settle();
     await vi.advanceTimersByTimeAsync(3000);
-    const afterUnknown = logRequests().length;
+    const afterEnd = logRequests().length;
     await vi.advanceTimersByTimeAsync(9000);
-    expect(logRequests().length).toBe(afterUnknown);
+    expect(logRequests().length).toBe(afterEnd);
   });
 
   it('stops polling when destroyed', async () => {
