@@ -78,8 +78,8 @@ export class EnvironmentAccordionComponent {
   private permissionService = inject(PermissionService);
 
   readonly agentOffline = computed(() => isAgentOffline(this.environment()));
-  /** The log is only readable with write permission (the server enforces the same rule). */
   readonly latestDeploymentId = computed(() => this.environment().latestDeployment?.id);
+  /** The log is only readable with write permission (the server enforces the same rule). */
   readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());
 
   onDeploy(event: Event) {
