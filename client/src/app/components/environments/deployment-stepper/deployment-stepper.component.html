@@ -23,7 +23,7 @@
   @if (shouldShowQueuedMessage()) {
     <p-message severity="warn" class="mb-6 block text-left">
       @if (agent()) {
-        Deployment is queued right now. It starts as soon as the Helios Runner on the target server picks it up.
+        Deployment is queued right now. It starts as soon as the Helios Runner agent for this environment picks it up.
       } @else {
         Deployment is queued right now. Pre-deployment timer might be inaccurate depending on GitHub runner availability. Check GitHub Actions for more detailed information.
       }

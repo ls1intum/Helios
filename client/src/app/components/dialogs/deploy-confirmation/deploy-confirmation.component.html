@@ -70,8 +70,8 @@
       @if (isAgentEnvironment()) {
         <div class="mt-4 rounded border border-surface-300 px-4 py-3 text-sm" data-testid="agent-deployment-note">
           <p>
-            This environment deploys with the <span class="font-semibold">Helios Runner</span>. The runner on the target server pulls and starts the deployment; no GitHub workflow
-            is started. You can follow the log in Helios.
+            This environment deploys with the <span class="font-semibold">Helios Runner</span>. A Helios agent inside the internal network picks up the deployment and runs it; no
+            GitHub workflow is started. You can follow the log in Helios.
           </p>
         </div>
       }

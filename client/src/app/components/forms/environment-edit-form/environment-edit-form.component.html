@@ -28,8 +28,8 @@
                 <div class="flex flex-col gap-2">
                   <label for="deployment-method">Deployment Method</label>
                   <span class="text-sm text-muted-color">
-                    GitHub + Gateway runs the deployment workflow in GitHub. Helios Runner deploys through the runner installed on the target server and shows its live log in
-                    Helios.
+                    GitHub + Gateway runs the deployment workflow in GitHub. Helios Runner deploys through a Helios agent inside the internal network, which runs Ansible against
+                    the servers, and shows its live log in Helios.
                   </span>
                   <p-select id="deployment-method" [options]="deploymentMethods" optionLabel="label" optionValue="value" formControlName="deploymentMethod"></p-select>
                 </div>
