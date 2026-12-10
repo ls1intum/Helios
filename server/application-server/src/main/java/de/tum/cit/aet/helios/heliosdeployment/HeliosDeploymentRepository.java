@@ -3,6 +3,7 @@ package de.tum.cit.aet.helios.heliosdeployment;
 import de.tum.cit.aet.helios.environment.Environment;
 import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -25,8 +26,10 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
 
   Optional<HeliosDeployment> findTopByEnvironmentOrderByCreatedAtDesc(Environment environment);
 
-  Optional<HeliosDeployment> findTopByBranchNameAndCreatedAtLessThanEqualOrderByCreatedAtDesc(
-      String branchName, OffsetDateTime eventTime);
+  Optional<HeliosDeployment>
+      findTopByBranchNameAndDeploymentMethodAndCreatedAtLessThanEqualOrderByCreatedAtDesc(
+          String branchName, Environment.DeploymentMethod deploymentMethod,
+          OffsetDateTime eventTime);
 
   Optional<HeliosDeployment> findTopByEnvironmentAndBranchNameOrderByCreatedAtDesc(
       Environment environment, String branchName);
@@ -108,7 +111,8 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
           + "JOIN FETCH e.repository r "
           + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
           + "AND hd.statusUpdatedAt < :threshold "
-          + "AND hd.workflowRunId IS NOT NULL")
+          + "AND hd.workflowRunId IS NOT NULL "
+          + "AND hd.deploymentMethod <> 'AGENT'")
   List<HeliosDeployment> findStuckDeploymentsWithWorkflowRunId(
       @Param("threshold") OffsetDateTime threshold);
 
@@ -117,7 +121,51 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
           + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
           + "AND hd.statusUpdatedAt < :threshold "
           + "AND hd.deploymentId IS NULL "
-          + "AND hd.workflowRunId IS NULL")
+          + "AND hd.workflowRunId IS NULL "
+          + "AND hd.deploymentMethod <> 'AGENT'")
   List<HeliosDeployment> findStuckDeploymentsWithoutDeploymentIdAndWorkflowRunIdIsNull(
       @Param("threshold") OffsetDateTime threshold);
+
+  /**
+   * Claims the oldest queued agent deployment of the given environments. Only rows marked AGENT
+   * are eligible: GitHub deployments pass through QUEUED too. The row lock with SKIP LOCKED makes
+   * the claim exclusive under concurrency; must run inside a transaction. The environment ids must
+   * not be empty.
+   */
+  @Query(
+      value =
+          "SELECT * FROM helios_deployment "
+              + "WHERE status = 'QUEUED' AND deployment_method = 'AGENT' "
+              + "AND environment_id IN (:environmentIds) "
+              + "ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED",
+      nativeQuery = true)
+  Optional<HeliosDeployment> findNextQueuedForUpdate(
+      @Param("environmentIds") Collection<Long> environmentIds);
+
+  /** Ids of running agent deployments whose agent has not been in contact since the threshold. */
+  @Query(
+      "SELECT hd.id FROM HeliosDeployment hd JOIN hd.agent a "
+          + "WHERE hd.status = 'IN_PROGRESS' "
+          + "AND (a.lastSeenAt IS NULL OR a.lastSeenAt < :threshold)")
+  List<Long> findIdsInProgressOfSilentAgents(@Param("threshold") OffsetDateTime threshold);
+
+  /**
+   * Locks the deployment if it is still running and its agent still silent. The conditions are
+   * evaluated by the locking query itself, so they reflect what other transactions committed.
+   */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT hd FROM HeliosDeployment hd JOIN hd.agent a "
+          + "WHERE hd.id = :id AND hd.status = 'IN_PROGRESS' "
+          + "AND (a.lastSeenAt IS NULL OR a.lastSeenAt < :threshold)")
+  Optional<HeliosDeployment> findSilentInProgressForUpdate(
+      @Param("id") Long id, @Param("threshold") OffsetDateTime threshold);
+
+  /** Locks the agent deployments the agent still holds as running. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query(
+      "SELECT hd FROM HeliosDeployment hd "
+          + "WHERE hd.agent.id = :agentId AND hd.status = 'IN_PROGRESS' "
+          + "AND hd.deploymentMethod = 'AGENT'")
+  List<HeliosDeployment> findInProgressOfAgentForUpdate(@Param("agentId") Long agentId);
 }

@@ -3,10 +3,12 @@ package de.tum.cit.aet.helios.config;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.permissions.GitHubRepositoryRoleDto;
 import de.tum.cit.aet.helios.github.permissions.RepoPermissionType;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
@@ -48,7 +50,19 @@ public class GitHubJwtAuthenticationConverter
       }
     }
 
+    if (hasRealmRole(jwt, TumIdentityPolicy.TUM_REALM_ROLE)) {
+      authorities.add(new SimpleGrantedAuthority(TumIdentityPolicy.TUM_AUTHORITY));
+    }
+
     return new JwtAuthenticationToken(jwt, authorities);
+  }
+
+  // Keycloak puts realm roles into {"realm_access": {"roles": [...]}}; anything else is ignored.
+  private static boolean hasRealmRole(Jwt jwt, String role) {
+    if (!(jwt.getClaims().get("realm_access") instanceof Map<?, ?> realmAccess)) {
+      return false;
+    }
+    return realmAccess.get("roles") instanceof Collection<?> roles && roles.contains(role);
   }
 
   private Collection<GrantedAuthority> getGithubRepositoryAuthorities(

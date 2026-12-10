@@ -48,7 +48,9 @@ public record EnvironmentDto(
     Long lockExpirationThreshold,
     Long lockReservationThreshold,
     OffsetDateTime lockWillExpireAt,
-    OffsetDateTime lockReservationWillExpireAt) {
+    OffsetDateTime lockReservationWillExpireAt,
+    Environment.DeploymentMethod deploymentMethod,
+    Boolean agentOnline) {
 
   public static record EnvironmentStatusDto(
       @NonNull Long id,
@@ -163,6 +165,16 @@ public record EnvironmentDto(
       LatestDeploymentUnion latestUnion,
       Optional<EnvironmentStatus> latestStatus,
       DeploymentDurationEstimate estimate) {
+    return fromEnvironment(environment, latestUnion, latestStatus, estimate, null);
+  }
+
+  /** Like above, with the online state of the environment's agent (null for GitHub). */
+  public static EnvironmentDto fromEnvironment(
+      Environment environment,
+      LatestDeploymentUnion latestUnion,
+      Optional<EnvironmentStatus> latestStatus,
+      DeploymentDurationEstimate estimate,
+      Boolean agentOnline) {
     // If union is null or none(), we won't have a 'latestDeployment'
     EnvironmentDeployment envDeployment = null;
     if (latestUnion != null && !latestUnion.isNone()) {
@@ -203,7 +215,9 @@ public record EnvironmentDto(
         environment.getLockExpirationThreshold(),
         environment.getLockReservationThreshold(),
         environment.getLockWillExpireAt(),
-        environment.getLockReservationExpiresAt());
+        environment.getLockReservationExpiresAt(),
+        environment.getDeploymentMethod(),
+        agentOnline);
   }
 
   /** Overload if you just want to create an EnvironmentDto with no "latestDeployment" info. */

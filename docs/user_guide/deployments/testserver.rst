@@ -192,6 +192,22 @@ Required Inputs
    Some of the input fields listed above may be optional depending on how the deployment workflow is implemented in your repository.
    Each repository defines its own required and optional inputs, so refer to the workflow YAML file or the GitHub Actions UI to understand which fields are used.
 
+Agent-backed environments
+-------------------------
+A maintainer can set the deployment method of an environment to **Helios Runner**
+(the alternative is **GitHub + Gateway**). A deployment to such an environment is not run by a
+GitHub workflow but by an agent inside the AET network. For you, as a developer, this means:
+
+- You need a **linked TUM identity** in addition to your repository permissions. If it is
+  missing, Helios explains why the deploy button is disabled and offers *Link TUM account*.
+- Approvals are given in Helios, and the log of the deployment is shown live (write permission
+  required).
+- If the agent is not running, the environment shows an **Agent offline** tag. Your deployment
+  stays queued until the agent is back.
+- You can cancel a waiting, queued or running deployment from Helios.
+
+Administrators find the setup in :doc:`../../admin/agents`.
+
 Support
 -------
 For assistance:

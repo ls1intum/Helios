@@ -23,18 +23,27 @@ import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.user.User;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 class DeploymentReviewActionServiceTest {
+
+  @AfterEach
+  void clearSecurityContext() {
+    SecurityContextHolder.clearContext();
+  }
 
   private static final long DEPLOYMENT_ID = 1L;
   private static final long WORKFLOW_RUN_ID = 9999L;
@@ -359,6 +368,150 @@ class DeploymentReviewActionServiceTest {
     assertEquals(DeploymentApprovalRequest.State.CONSUMED_BY_OTHER, sibling.getState());
   }
 
+  // ---- AGENT deployments: Helios-native approvals ----
+
+  @Test
+  void approve_agentDeployment_queuesWithoutCallingGitHub() throws IOException {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice", "bob");
+    f.authorities("ROLE_TUM");
+
+    DeploymentApprovalRequest row =
+        f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER));
+
+    assertEquals(DeploymentApprovalRequest.State.APPROVED, row.getState());
+    assertEquals(HeliosDeployment.Status.QUEUED, f.heliosDeployment.getStatus());
+    assertNotNull(f.heliosDeployment.getStatusUpdatedAt());
+    verify(f.gitHubService, never())
+        .approveDeploymentOnBehalfOfUser(any(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  void decline_agentDeployment_cancels() throws IOException {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice", "bob");
+    f.authorities("ROLE_TUM");
+
+    DeploymentApprovalRequest row =
+        f.service().declineAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER), "no");
+
+    assertEquals(DeploymentApprovalRequest.State.DECLINED, row.getState());
+    assertEquals(HeliosDeployment.Status.CANCELLED, f.heliosDeployment.getStatus());
+    verify(f.gitHubService, never())
+        .rejectDeploymentOnBehalfOfUser(any(), anyLong(), any(), any(), any());
+  }
+
+  @Test
+  void approve_agentDeployment_selfReviewBlocked() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.heliosDeployment.setCreator(f.userWithLogin(REVIEWER));
+    when(f.environmentService.resolveReviewers(ENV_ID))
+        .thenReturn(Optional.of(new ReviewerResolution(true, Set.of(REVIEWER, "bob"), Set.of())));
+    f.authorities("ROLE_TUM");
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () -> f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER)));
+    assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
+  }
+
+  @Test
+  void approve_agentDeployment_requiresTumRole() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice", "bob");
+    f.authorities("ROLE_WRITE");
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () -> f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER)));
+    assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
+
+    // With the flag off the role is not needed.
+    DeploymentReviewActionService relaxed = f.service(false);
+    relaxed.approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER));
+    assertEquals(HeliosDeployment.Status.QUEUED, f.heliosDeployment.getStatus());
+  }
+
+  @Test
+  void approve_agentDeployment_secondReviewerGets409() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice", "bob");
+    f.authorities("ROLE_TUM");
+    List<DeploymentApprovalRequest> rows = new ArrayList<>();
+    when(f.approvalRequestRepository.findByHeliosDeployment(f.heliosDeployment))
+        .thenReturn(rows);
+    DeploymentApprovalRequest first =
+        f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER));
+    rows.add(first);
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () -> f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin("bob")));
+    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+  }
+
+  @Test
+  void approve_agentDeployment_staleRowOwnerRemovedFromReviewersGets403() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("bob"); // alice was removed from the environment after queueing
+    f.authorities("ROLE_TUM");
+    DeploymentApprovalRequest stale = new DeploymentApprovalRequest();
+    stale.setReviewerLogin(REVIEWER);
+    stale.setState(DeploymentApprovalRequest.State.PENDING);
+    when(f.approvalRequestRepository.findByHeliosDeployment(f.heliosDeployment))
+        .thenReturn(List.of(stale));
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () -> f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER)));
+    assertEquals(HttpStatus.FORBIDDEN, e.getStatusCode());
+    assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
+  }
+
+  @Test
+  void approve_agentDeployment_linksUserOnReusedRowWithoutReviewer() {
+    Fixture f = new Fixture();
+    f.agentWaiting();
+    f.reviewersAre("alice");
+    f.authorities("ROLE_TUM");
+    DeploymentApprovalRequest pending = new DeploymentApprovalRequest();
+    pending.setReviewerLogin(REVIEWER);
+    pending.setState(DeploymentApprovalRequest.State.PENDING);
+    when(f.approvalRequestRepository.lockByDeploymentAndReviewerLogin(DEPLOYMENT_ID, REVIEWER))
+        .thenReturn(Optional.of(pending));
+    User alice = f.userWithLogin(REVIEWER);
+
+    DeploymentApprovalRequest row = f.service().approveAsCurrentUser(DEPLOYMENT_ID, alice);
+
+    assertEquals(alice, row.getReviewer());
+  }
+
+  @Test
+  void githubDeployment_review_unchanged() throws IOException {
+    Fixture f = new Fixture();
+    f.reviewersAre("alice", "bob");
+    f.authorities(); // no ROLE_TUM: GitHub path must not require it
+
+    f.service().approveAsCurrentUser(DEPLOYMENT_ID, f.userWithLogin(REVIEWER));
+
+    verify(f.gitHubService)
+        .approveDeploymentOnBehalfOfUser(
+            eq(REPO), eq(WORKFLOW_RUN_ID), eq(ENV_ID), eq(REVIEWER), any());
+    assertEquals(HeliosDeployment.Status.WAITING, f.heliosDeployment.getStatus());
+  }
+
   /** Wires the service's collaborators as bare mocks; each test stubs only what it needs. */
   private static final class Fixture {
     final HeliosDeploymentRepository heliosDeploymentRepository =
@@ -384,8 +537,28 @@ class DeploymentReviewActionServiceTest {
     }
 
     DeploymentReviewActionService service() {
+      return service(true);
+    }
+
+    DeploymentReviewActionService service(boolean requireTum) {
       return new DeploymentReviewActionService(
-          heliosDeploymentRepository, approvalRequestRepository, environmentService, gitHubService);
+          heliosDeploymentRepository,
+          approvalRequestRepository,
+          environmentService,
+          gitHubService,
+          new TumIdentityPolicy(requireTum, "tum"));
+    }
+
+    void agentWaiting() {
+      heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+      heliosDeployment.setWorkflowRunId(null);
+      heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
+    }
+
+    void authorities(String... roles) {
+      SecurityContextHolder.getContext()
+          .setAuthentication(
+              new TestingAuthenticationToken("u", "p", roles.length == 0 ? new String[0] : roles));
     }
 
     void reviewersAre(String... logins) {

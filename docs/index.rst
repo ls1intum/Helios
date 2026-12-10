@@ -45,6 +45,7 @@ The Artemis open-source project relies on GitHub Actions for its CI/CD workflows
 
   admin/setup
   admin/pipeline_configuration
+  admin/agents
   admin/keycloak_sessions
   admin/monitoring
   admin/troubleshooting

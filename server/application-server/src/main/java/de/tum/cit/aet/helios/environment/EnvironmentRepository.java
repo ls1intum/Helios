@@ -3,6 +3,7 @@ package de.tum.cit.aet.helios.environment;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettings;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -23,6 +24,11 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
   @Query("UPDATE Environment e SET e.statusChangedAt = :statusChangedAt WHERE e.id = :id")
   int updateStatusChangedAt(
       @Param("id") Long id, @Param("statusChangedAt") Instant statusChangedAt);
+
+  /** Sets only deployedAt, bypassing the {@code @Version} check like the update above. */
+  @Modifying
+  @Query("UPDATE Environment e SET e.deployedAt = :deployedAt WHERE e.id = :id")
+  int updateDeployedAt(@Param("id") Long id, @Param("deployedAt") OffsetDateTime deployedAt);
 
   List<Environment> findByRepository(GitRepository repository);
 

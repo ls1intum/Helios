@@ -1,0 +1,36 @@
+[Unit]
+Description=Helios deployment agent
+Documentation=https://github.com/ls1intum/Helios/blob/staging/docs/admin/agents.rst
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=helios-agent
+Group=helios-agent
+ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/config.yaml
+# For the first start only, provide the enrollment token with a drop-in
+# (systemctl edit helios-agent):
+#   [Service]
+#   Environment=HELIOS_ENROLLMENT_TOKEN=enr-...
+# Remove the drop-in after the registration.
+
+# /var/lib/helios-agent holds the token file (token_file in config.yaml).
+StateDirectory=helios-agent
+StateDirectoryMode=0700
+UMask=0077
+
+Restart=on-failure
+RestartSec=10s
+
+# On stop, only the agent receives SIGTERM; it stops the playbook's process
+# group itself and tries to report the job before exiting.
+KillMode=mixed
+TimeoutStopSec=30s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

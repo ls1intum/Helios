@@ -4,7 +4,12 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import de.tum.cit.aet.helios.agent.Agent;
+import de.tum.cit.aet.helios.agent.AgentJobService;
+import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequest;
+import de.tum.cit.aet.helios.deployment.approval.DeploymentApprovalRequestRepository;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistoryRepository;
@@ -15,10 +20,14 @@ import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
+import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
+import de.tum.cit.aet.helios.user.UserRepository;
 import de.tum.cit.aet.helios.workflow.Workflow;
 import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -31,16 +40,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.log4j.Log4j2;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Log4j2
 @Service
 @RequiredArgsConstructor
 public class DeploymentService {
+
+  private static final Pattern COMMIT_SHA_PATTERN = Pattern.compile("^[0-9a-f]{40}$");
 
   private static final String COMPLETED_WORKFLOW_RUN_CANCELLATION_MESSAGE =
       "cannot cancel a workflow run that is completed";
@@ -56,6 +71,11 @@ public class DeploymentService {
   private final GitRepoRepository gitRepoRepository;
   private final HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   private final WorkflowRunRepository workflowRunRepository;
+  private final AgentRepository agentRepository;
+  private final DeploymentApprovalRequestRepository approvalRequestRepository;
+  private final UserRepository userRepository;
+  private final DeploymentLogChunkRepository logChunkRepository;
+  private final TumIdentityPolicy tumIdentityPolicy;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -108,9 +128,19 @@ public class DeploymentService {
 
   public void deployToEnvironment(DeployRequest deployRequest) {
     validateDeployRequest(deployRequest);
-    validateEnvironmentAndPermissions(deployRequest.environmentId());
+    Environment environment = loadEnvironmentWithDeployPermission(deployRequest.environmentId());
+    boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
+    Optional<EnvironmentService.ReviewerResolution> agentReviewers = Optional.empty();
+    if (agentMethod) {
+      // Refuse before locking so a rejected request never leaves the environment locked.
+      agentReviewers = validateAgentDeployRequest(environment, deployRequest);
+    }
 
-    Environment environment = lockEnvironment(deployRequest.environmentId());
+    environment = lockEnvironment(environment);
+    if (agentMethod) {
+      queueAgentDeployment(environment, deployRequest, agentReviewers);
+      return;
+    }
     Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
 
     if (deploymentWorkflow == null) {
@@ -125,7 +155,8 @@ public class DeploymentService {
             deployRequest.commitSha());
 
     HeliosDeployment heliosDeployment =
-        createHeliosDeployment(environment, deployRequest, optionalPullRequest);
+        createHeliosDeployment(
+            environment, deployRequest, optionalPullRequest, HeliosDeployment.Status.WAITING);
     Map<String, Object> workflowParams = createWorkflowParams(deployRequest, environment);
 
     dispatchWorkflow(
@@ -138,29 +169,110 @@ public class DeploymentService {
     }
   }
 
-  private void validateEnvironmentAndPermissions(Long environmentId) {
+  // The type lookup is scoped to the current repository; the deployment method (which decides
+  // whether a linked TUM identity is needed) comes from the loaded environment.
+  private Environment loadEnvironmentWithDeployPermission(Long environmentId) {
     Environment.Type environmentType =
         this.environmentService
             .getEnvironmentTypeById(environmentId)
             .orElseThrow(() -> new DeploymentException("Environment not found"));
+    Environment environment = loadEnvironment(environmentId);
 
-    if (!canDeployToEnvironment(environmentType)) {
+    if (!canDeployToEnvironment(environmentType, environment.getDeploymentMethod())) {
       throw new SecurityException("Insufficient permissions to deploy to this environment");
+    }
+    return environment;
+  }
+
+  private Environment loadEnvironment(Long environmentId) {
+    return environmentRepository
+        .findById(environmentId)
+        .orElseThrow(() -> new DeploymentException("Environment not found"));
+  }
+
+  private Optional<EnvironmentService.ReviewerResolution> validateAgentDeployRequest(
+      Environment environment, DeployRequest deployRequest) {
+    boolean hasEnabledAgent =
+        agentRepository.findByEnvironmentId(environment.getId()).stream()
+            .anyMatch(Agent::isEnabled);
+    if (!hasEnabledAgent) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "No agent is assigned to this environment");
+    }
+    if (!COMMIT_SHA_PATTERN.matcher(deployRequest.commitSha()).matches()) {
+      throw new ResponseStatusException(
+          HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
+    }
+    // Approvals for agent deployments are recorded in Helios, so each reviewer needs a row.
+    // Team-only rules cannot be expanded to members yet, so they are refused up front. So is a
+    // rule that would leave nobody able to approve (the only reviewer is the creator and
+    // self-review is prevented), because the deployment would stay WAITING forever.
+    Optional<EnvironmentService.ReviewerResolution> reviewers =
+        environmentService.resolveReviewers(environment.getId());
+    if (reviewers.isPresent()) {
+      EnvironmentService.ReviewerResolution resolution = reviewers.get();
+      if (resolution.userLogins().isEmpty()) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "Required reviewers must be explicit users for agent environments.");
+      }
+      var creator = authService.getUserFromGithubId();
+      String creatorLogin = creator != null ? creator.getLogin() : null;
+      boolean anyEligible =
+          resolution.userLogins().stream()
+              .anyMatch(login -> !resolution.preventSelfReview() || !login.equals(creatorLogin));
+      if (!anyEligible) {
+        throw new ResponseStatusException(
+            HttpStatus.CONFLICT,
+            "No eligible reviewer: self-review is prevented and you are the only required "
+                + "reviewer.");
+      }
+    }
+    return reviewers;
+  }
+
+  private void queueAgentDeployment(
+      Environment environment,
+      DeployRequest deployRequest,
+      Optional<EnvironmentService.ReviewerResolution> reviewers) {
+    Optional<PullRequest> optionalPullRequest =
+        pullRequestRepository.findOpenPrByBranchNameOrSha(
+            RepositoryContext.getRepositoryId(),
+            deployRequest.branchName(),
+            deployRequest.commitSha());
+
+    // Agents claim QUEUED only; WAITING holds the job until it is approved (reviewers required).
+    HeliosDeployment.Status initialStatus =
+        reviewers.isPresent() ? HeliosDeployment.Status.WAITING : HeliosDeployment.Status.QUEUED;
+    HeliosDeployment created =
+        createHeliosDeployment(environment, deployRequest, optionalPullRequest, initialStatus);
+    reviewers.ifPresent(resolution -> createPendingApprovals(created, resolution));
+    environmentService.markStatusAsChanged(environment);
+  }
+
+  private void createPendingApprovals(
+      HeliosDeployment deployment, EnvironmentService.ReviewerResolution reviewers) {
+    String creatorLogin =
+        deployment.getCreator() != null ? deployment.getCreator().getLogin() : null;
+    for (String reviewerLogin : reviewers.userLogins()) {
+      if (reviewers.preventSelfReview() && reviewerLogin.equals(creatorLogin)) {
+        continue;
+      }
+      DeploymentApprovalRequest row = new DeploymentApprovalRequest();
+      row.setHeliosDeployment(deployment);
+      row.setReviewerLogin(reviewerLogin);
+      row.setReviewer(userRepository.findByLoginIgnoreCase(reviewerLogin).orElse(null));
+      row.setState(DeploymentApprovalRequest.State.PENDING);
+      approvalRequestRepository.save(row);
     }
   }
 
-  private Environment lockEnvironment(Long environmentId) {
-    // First, get the environment
-    Environment environment =
-        environmentRepository
-            .findById(environmentId)
-            .orElseThrow(() -> new DeploymentException("Environment not found"));
-
+  private Environment lockEnvironment(Environment environment) {
     // Only attempt to lock if it's a test environment
     if (environment.getType() == Environment.Type.TEST) {
       environment =
           this.environmentService
-              .lockEnvironment(environmentId)
+              .lockEnvironment(environment.getId())
               .orElseThrow(() -> new DeploymentException("Environment was already locked"));
     }
 
@@ -174,12 +286,18 @@ public class DeploymentService {
   private HeliosDeployment createHeliosDeployment(
       Environment environment,
       DeployRequest deployRequest,
-      Optional<PullRequest> optionalPullRequest) {
+      Optional<PullRequest> optionalPullRequest,
+      HeliosDeployment.Status initialStatus) {
     HeliosDeployment heliosDeployment = new HeliosDeployment();
     heliosDeployment.setEnvironment(environment);
     heliosDeployment.setUser(authService.getUserId());
-    heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
-    heliosDeployment.setBranchName(this.getDeploymentWorkflowBranch(environment, deployRequest));
+    heliosDeployment.setStatus(initialStatus);
+    heliosDeployment.setDeploymentMethod(environment.getDeploymentMethod());
+    // An agent deployment runs no workflow, so it records the requested branch.
+    heliosDeployment.setBranchName(
+        environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT
+            ? deployRequest.branchName()
+            : this.getDeploymentWorkflowBranch(environment, deployRequest));
     heliosDeployment.setSourceBranchName(deployRequest.branchName());
     heliosDeployment.setSha(deployRequest.commitSha());
     heliosDeployment.setCreator(authService.getUserFromGithubId());
@@ -199,7 +317,18 @@ public class DeploymentService {
     return workflowParams;
   }
 
-  public boolean canDeployToEnvironment(Environment.Type environmentType) {
+  /**
+   * Whether the current user may deploy to (and cancel deployments of) an environment. Agent
+   * environments additionally require a linked TUM identity unless {@code
+   * helios.deployment.require-tum} is off, so a GitHub credential alone cannot deploy there.
+   */
+  public boolean canDeployToEnvironment(
+      Environment.Type environmentType, Environment.DeploymentMethod deploymentMethod) {
+    if (deploymentMethod == Environment.DeploymentMethod.AGENT
+        && tumIdentityPolicy.isRequired()
+        && !authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)) {
+      return false;
+    }
     if (null != environmentType) {
       switch (environmentType) {
         case PRODUCTION -> {
@@ -278,6 +407,15 @@ public class DeploymentService {
         || deployment.getStatus() == HeliosDeployment.Status.UNKNOWN
         || deployment.getStatus() == HeliosDeployment.Status.CANCELLED) {
       return true;
+    }
+
+    // Agent jobs end only by the agent's report or the agent silence timeout: a live, queued or
+    // awaiting-approval job always blocks and is never flipped to UNKNOWN here. The deployment's
+    // own marker decides, not the environment's current method.
+    if (deployment.isAgentDeployment()) {
+      return deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS
+          && deployment.getStatus() != HeliosDeployment.Status.WAITING
+          && deployment.getStatus() != HeliosDeployment.Status.QUEUED;
     }
 
     // Check if timeout has elapsed
@@ -483,6 +621,86 @@ public class DeploymentService {
       }
       throw new DeploymentException(e.getMessage(), e);
     }
+  }
+
+  /**
+   * Cancels an agent deployment. Agents claim only QUEUED rows, so QUEUED and WAITING deployments
+   * are cancelled right here; an IN_PROGRESS one is flagged and the agent reports CANCELLED when
+   * it notices. As on the GitHub path, the environment lock is left as it is.
+   *
+   * @throws ResponseStatusException 404 for a deployment of another repository, 409 when the
+   *     deployment is not an agent deployment or already reached a terminal state
+   */
+  @Transactional
+  public void cancelAgentDeployment(Long heliosDeploymentId) {
+    HeliosDeployment deployment =
+        heliosDeploymentRepository
+            .findByIdForUpdate(heliosDeploymentId)
+            .filter(this::belongsToCurrentRepository)
+            .orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+    if (!deployment.isAgentDeployment()) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT, "Only deployments to agent environments can be cancelled here");
+    }
+    if (!canDeployToEnvironment(
+        deployment.getEnvironment().getType(), deployment.getDeploymentMethod())) {
+      throw new SecurityException("Insufficient permissions to cancel this deployment");
+    }
+
+    switch (deployment.getStatus()) {
+      case QUEUED, WAITING -> {
+        resolveOpenApprovals(deployment);
+        deployment.setStatus(HeliosDeployment.Status.CANCELLED);
+        heliosDeploymentRepository.save(deployment);
+      }
+      case IN_PROGRESS -> {
+        deployment.setCancelRequested(true);
+        heliosDeploymentRepository.save(deployment);
+      }
+      default ->
+          throw new ResponseStatusException(
+              HttpStatus.CONFLICT, "The deployment has already finished");
+    }
+  }
+
+  // Same treatment as approvals that can no longer be acted on elsewhere: archive as EXPIRED.
+  private void resolveOpenApprovals(HeliosDeployment deployment) {
+    OffsetDateTime now = OffsetDateTime.now();
+    for (DeploymentApprovalRequest row :
+        approvalRequestRepository.findByHeliosDeployment(deployment)) {
+      if (row.getState() == DeploymentApprovalRequest.State.PENDING
+          || row.getState() == DeploymentApprovalRequest.State.FAILED_AT_GITHUB) {
+        row.setState(DeploymentApprovalRequest.State.EXPIRED);
+        row.setRespondedAt(now);
+        row.setFailureReason("The deployment was cancelled.");
+        approvalRequestRepository.save(row);
+      }
+    }
+  }
+
+  private boolean belongsToCurrentRepository(HeliosDeployment deployment) {
+    Long repositoryId = RepositoryContext.getRepositoryId();
+    return repositoryId != null
+        && deployment.getEnvironment() != null
+        && deployment.getEnvironment().getRepository() != null
+        && repositoryId.equals(deployment.getEnvironment().getRepository().getRepositoryId());
+  }
+
+  /** Returns the stored playbook log of an agent deployment of the current repository. */
+  public DeploymentLogResponse getAgentDeploymentLog(Long heliosDeploymentId) {
+    heliosDeploymentRepository
+        .findById(heliosDeploymentId)
+        .filter(this::belongsToCurrentRepository)
+        .filter(HeliosDeployment::isAgentDeployment)
+        .orElseThrow(
+            () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Deployment not found"));
+    List<DeploymentLogChunk> chunks =
+        logChunkRepository.findByDeploymentIdOrderBySeq(heliosDeploymentId);
+    boolean truncated =
+        chunks.stream().anyMatch(c -> AgentJobService.TRUNCATION_MARKER.equals(c.getText()));
+    return new DeploymentLogResponse(
+        chunks.stream().map(DeploymentLogChunk::getText).toList(), truncated);
   }
 
   private boolean isCompletedWorkflowRunCancellationError(IOException exception) {

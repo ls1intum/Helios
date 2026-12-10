@@ -175,4 +175,38 @@ describe('EnvironmentListViewComponent', () => {
     await fixture.whenStable();
     expect(host().textContent).toContain('Sync Environments');
   });
+
+  describe('cancelDeployment', () => {
+    const agentEnvironment = (overrides: Partial<EnvironmentDto> = {}) =>
+      environment(5, 'agent-env', {
+        deploymentMethod: 'AGENT',
+        latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS' },
+        ...overrides,
+      });
+
+    function confirmAndCapture(env: EnvironmentDto) {
+      const component = fixture.componentInstance;
+      const mutate = vi.spyOn(component.cancelDeploymentMutation, 'mutate').mockImplementation(() => undefined);
+      vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockImplementation(options => {
+        options.accept?.();
+        return TestBed.inject(ConfirmationService);
+      });
+      component.cancelDeployment(env);
+      return mutate;
+    }
+
+    it('sends heliosDeploymentId for agent deployments', () => {
+      const mutate = confirmAndCapture(agentEnvironment());
+      expect(mutate).toHaveBeenCalledWith({ body: { heliosDeploymentId: 42 } });
+    });
+
+    it('keeps sending the workflow run id for GitHub deployments', () => {
+      const mutate = confirmAndCapture(
+        environment(6, 'gh-env', {
+          latestDeployment: { id: 1, type: 'HELIOS', state: 'IN_PROGRESS', workflowRunHtmlUrl: 'https://github.com/org/repo/actions/runs/777' },
+        })
+      );
+      expect(mutate).toHaveBeenCalledWith({ body: { workflowRunId: 777 } });
+    });
+  });
 });

@@ -1,0 +1,49 @@
+@startuml 01-use-cases
+!include style.iuml
+title Use case diagram: agent-based deployment
+
+left to right direction
+
+actor "Developer" as Dev
+actor "Reviewer" as Rev
+actor "Maintainer" as Maint
+actor "Helios Admin" as Admin
+
+rectangle "Helios agent deployment" {
+  usecase "Request deployment" as UC1
+  usecase "Approve or decline\ndeployment" as UC2
+  usecase "Cancel deployment" as UC3
+  usecase "View status and log" as UC4
+  usecase "Link TUM account" as UC5
+  usecase "Verify TUM identity" as UC6
+  usecase "Select deployment method\n(GitHub + Gateway or\nHelios Runner)" as UC7
+  usecase "Manage agents" as UC8
+  usecase "Execute deployment" as UC9
+  usecase "Report status and log" as UC10
+  usecase "Prepare run\n(playbooks, Vault token)" as UC11
+}
+
+actor "helios-agent" as Agent <<system>>
+actor "Keycloak / TUM IdP" as IdP <<system>>
+actor "AET Vault" as Vault <<system>>
+
+Dev -- UC1
+Dev -- UC3
+Dev -- UC4
+Dev -- UC5
+Rev -- UC2
+Maint -- UC7
+Admin -- UC8
+
+UC1 ..> UC6 : <<include>>
+UC2 ..> UC6 : <<include>>
+UC2 .up.> UC1 : <<extend>>\n[environment has reviewers]
+UC9 ..> UC10 : <<include>>
+UC9 ..> UC11 : <<include>>
+
+UC5 -- IdP
+UC6 -- IdP
+UC9 -- Agent
+UC10 -- Agent
+UC11 -- Vault
+@enduml

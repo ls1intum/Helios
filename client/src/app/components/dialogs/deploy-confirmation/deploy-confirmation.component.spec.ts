@@ -195,4 +195,41 @@ describe('DeployConfirmationComponent', () => {
     expect(warning).toBeTruthy();
     expect(warning.textContent).toContain('Workflow #7');
   });
+
+  describe('Helios Runner environments', () => {
+    it('explains that the Helios Runner deploys and that no GitHub workflow starts', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const note = fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]');
+      expect(note).toBeTruthy();
+      expect(note.textContent).toContain('Helios Runner');
+      expect(note.textContent).toContain('no GitHub workflow');
+    });
+
+    it('describes approval inside Helios when reviewers are required', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'AGENT' });
+      component.query = {
+        ...component.query,
+        data: signal<EnvironmentReviewersDto>({ reviewers: [{ id: 1, login: 'alice', name: 'Alice', type: 'User' }] } as EnvironmentReviewersDto),
+        isPending: signal(false),
+      } as unknown as typeof component.query;
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('approve this deployment in Helios');
+      expect(text).not.toContain('pipeline pauses');
+      expect(text).not.toContain('attempt to auto-approve');
+    });
+
+    it('does not show the note for GitHub environments', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'GITHUB' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]')).toBeNull();
+    });
+  });
 });

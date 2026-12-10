@@ -1,0 +1,35 @@
+@startuml 05-deployment-states
+!include style.iuml
+title State machine diagram: deployment on an agent-backed environment
+
+hide empty description
+
+state needsApproval <<choice>>
+
+[*] --> needsApproval : deploy requested
+needsApproval --> WAITING : [environment has reviewers]
+needsApproval --> QUEUED : [no reviewers]
+
+WAITING --> QUEUED : reviewer approves
+WAITING --> CANCELLED : reviewer declines /\nuser cancels
+
+QUEUED --> IN_PROGRESS : agent claims job
+QUEUED --> CANCELLED : user cancels
+
+state IN_PROGRESS
+IN_PROGRESS --> DEPLOYMENT_SUCCESS : agent reports success
+IN_PROGRESS --> FAILED : agent reports failure /\nagent silent too long
+IN_PROGRESS --> CANCELLED : agent confirms cancel
+
+DEPLOYMENT_SUCCESS --> [*]
+FAILED --> [*]
+CANCELLED --> [*]
+
+note right of IN_PROGRESS
+  Cancel while running sets
+  cancelRequested = true.
+  The agent sees the flag on its
+  next log or status call and
+  stops the playbook.
+end note
+@enduml

@@ -17,6 +17,16 @@
           @if (environment().latestStatus; as status) {
             <app-environment-status-tag [status]="status" />
           }
+
+          @if (agentOffline()) {
+            <p-tag
+              severity="danger"
+              value="Agent offline"
+              rounded="true"
+              pTooltip="The Helios Runner on this environment is not connected. Deployments will wait until it reconnects."
+              tooltipPosition="bottom"
+            />
+          }
         </div>
 
         @if (environment().latestDeployment; as deployment) {
@@ -121,9 +131,13 @@
         @if (showLatestDeployment()) {
           <!-- Direct use of deployment stepper -->
           <div class="grow">
-            <app-deployment-stepper [deployment]="environment().latestDeployment" class="w-full" />
+            <app-deployment-stepper [deployment]="environment().latestDeployment" [agent]="environment().deploymentMethod === 'AGENT'" class="w-full" />
 
             <app-workflow-jobs-status [latestDeployment]="environment().latestDeployment" />
+
+            @if (showAgentLog() && latestDeploymentId(); as deploymentId) {
+              <app-agent-log [heliosDeploymentId]="deploymentId" [state]="environment().latestDeployment?.state" />
+            }
           </div>
         } @else {
           <app-environment-details [environment]="environment()" class="w-full" />

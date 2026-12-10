@@ -29,12 +29,26 @@
             </div>
           </p-button>
         } @else if (!isDeploymentInProgress()) {
-          <p-button class="border-r-2" (click)="onDeploy($event)" [disabled]="!canUserDeploy()" [pTooltip]="getDeployTooltip()" tooltipPosition="top">
+          <p-button class="border-r-2" (click)="onDeploy($event)" [disabled]="!canDeploy()" [pTooltip]="getDeployTooltip()" tooltipPosition="top">
             <div class="flex items-center">
               <i-tabler name="cloud-upload" class="w-4 h-4 mr-1.5 shrink-0" />
               <span>Deploy</span>
             </div>
           </p-button>
+          @if (canUserDeploy() && tumLinkRequired()) {
+            <p-button
+              class="border-r-2"
+              severity="secondary"
+              (click)="onLinkTum($event)"
+              pTooltip="Deploying to agent environments requires a linked TUM account."
+              tooltipPosition="top"
+            >
+              <div class="flex items-center">
+                <i-tabler name="link" class="w-4 h-4 mr-1.5 shrink-0" />
+                <span>Link TUM account</span>
+              </div>
+            </p-button>
+          }
         }
       }
 

@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter, Router } from '@angular/router';
 import { EnvironmentDto } from '@app/core/modules/openapi';
+import { client } from '@app/core/modules/openapi/client.gen';
 import { getEnvironmentReviewersQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { DateService } from '@app/core/services/date.service';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
@@ -52,8 +53,10 @@ describe('EnvironmentAccordionComponent', () => {
   let fixture: ComponentFixture<AccordionHostComponent>;
   let queryClient: QueryClient;
   let open: ReturnType<typeof vi.spyOn>;
+  let canWrite: boolean;
 
   beforeEach(async () => {
+    canWrite = true;
     queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
     queryClient.setQueryData(getEnvironmentReviewersQueryKey({ path: { environmentId: 7 } }), { reviewers: [] });
     await TestBed.configureTestingModule({
@@ -66,7 +69,7 @@ describe('EnvironmentAccordionComponent', () => {
         DatePipe,
         { provide: DateService, useValue: { formatDate: () => 'Formatted date', timeUntilExpire: () => '01:00:00' } },
         { provide: KeycloakService, useValue: { isLoggedIn: () => true, getUserGithubId: () => '1', getPreferredUsername: () => 'alice', isCurrentUser: () => true } },
-        { provide: PermissionService, useValue: { hasWritePermission: () => true, isAtLeastMaintainer: () => true } },
+        { provide: PermissionService, useValue: { hasWritePermission: () => canWrite, isAtLeastMaintainer: () => true } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(AccordionHostComponent);
@@ -186,5 +189,46 @@ describe('EnvironmentAccordionComponent', () => {
     await updateEnvironment({ latestDeployment: { id: 1, type: 'HELIOS', state: 'SUCCESS', ref: 'release/next' } });
     const tag = Array.from(host().querySelectorAll('p-tag')).find(item => item.textContent?.trim() === 'release/next') as HTMLElement;
     expect(tag.querySelector('i-tabler[name="tag"]')).toBeNull();
+  });
+
+  describe('Helios Runner environments', () => {
+    const agentDeployment = { id: 12, type: 'HELIOS' as const, state: 'IN_PROGRESS' as const, ref: 'main' };
+
+    const originalConfig = client.getConfig();
+
+    beforeEach(() => {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ lines: ['agent output line'], truncated: false }), { headers: { 'Content-Type': 'application/json' } }));
+      client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
+    });
+
+    afterEach(() => client.setConfig({ baseUrl: originalConfig.baseUrl, fetch: originalConfig.fetch }));
+
+    it.each([
+      ['AGENT', false, true],
+      ['AGENT', true, false],
+      ['AGENT', undefined, false],
+      ['GITHUB', false, false],
+      [undefined, false, false],
+    ] as const)('shows the "Agent offline" tag only for an AGENT environment with agentOnline=false (%s, %s)', async (deploymentMethod, agentOnline, shown) => {
+      await updateEnvironment({ deploymentMethod, agentOnline });
+      expect(host().textContent?.includes('Agent offline')).toBe(shown);
+    });
+
+    it('shows the live log for agent deployments to users with write permission', async () => {
+      await updateEnvironment({ deploymentMethod: 'AGENT', latestDeployment: agentDeployment });
+      await vi.waitFor(() => expect(host().textContent).toContain('agent output line'));
+      expect(host().querySelector('app-agent-log')).toBeTruthy();
+    });
+
+    it('hides the log panel without write permission', async () => {
+      canWrite = false;
+      await updateEnvironment({ deploymentMethod: 'AGENT', latestDeployment: agentDeployment });
+      expect(host().querySelector('app-agent-log')).toBeNull();
+    });
+
+    it('does not show the log panel for GitHub deployments', async () => {
+      await updateEnvironment({ deploymentMethod: 'GITHUB', latestDeployment: agentDeployment });
+      expect(host().querySelector('app-agent-log')).toBeNull();
+    });
   });
 });

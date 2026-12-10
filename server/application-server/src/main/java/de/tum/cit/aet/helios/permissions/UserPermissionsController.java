@@ -1,5 +1,6 @@
 package de.tum.cit.aet.helios.permissions;
 
+import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.permissions.GitHubRepositoryRoleDto;
 import de.tum.cit.aet.helios.user.UserService;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserPermissionsController {
   private final GitHubService gitHubService;
   private final UserService userService;
+  private final AuthService authService;
+  private final TumIdentityPolicy tumIdentityPolicy;
 
   @GetMapping()
   public ResponseEntity<GitHubRepositoryRoleDto> getUserPermissions() throws IOException {
@@ -26,5 +29,16 @@ public class UserPermissionsController {
     return ResponseEntity.ok(permissions);
   }
 
-
+  /**
+   * Reports whether the caller needs and has a linked TUM identity for agent environments, and
+   * the Keycloak alias of the TUM identity provider to link one.
+   */
+  @GetMapping("/tum")
+  public ResponseEntity<TumIdentityStatusDto> getTumIdentityStatus() {
+    return ResponseEntity.ok(
+        new TumIdentityStatusDto(
+            tumIdentityPolicy.isRequired(),
+            authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY),
+            tumIdentityPolicy.getIdpAlias()));
+  }
 }

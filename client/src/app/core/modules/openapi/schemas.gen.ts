@@ -317,6 +317,13 @@ export const EnvironmentDtoSchema = {
       type: 'string',
       format: 'date-time',
     },
+    deploymentMethod: {
+      type: 'string',
+      enum: ['GITHUB', 'AGENT'],
+    },
+    agentOnline: {
+      type: 'boolean',
+    },
   },
   required: ['id', 'name'],
 } as const;
@@ -473,6 +480,29 @@ export const WorkflowDtoSchema = {
     },
   },
   required: ['id', 'label', 'name', 'path', 'state'],
+} as const;
+
+export const AssignEnvironmentsRequestSchema = {
+  type: 'object',
+  properties: {
+    environmentIds: {
+      type: 'array',
+      items: {
+        type: 'integer',
+        format: 'int64',
+      },
+      uniqueItems: true,
+    },
+  },
+} as const;
+
+export const SetEnabledRequestSchema = {
+  type: 'object',
+  properties: {
+    enabled: {
+      type: 'boolean',
+    },
+  },
 } as const;
 
 export const UserSettingsDtoSchema = {
@@ -642,8 +672,117 @@ export const CancelDeploymentRequestSchema = {
       type: 'integer',
       format: 'int64',
     },
+    heliosDeploymentId: {
+      type: 'integer',
+      format: 'int64',
+    },
   },
-  required: ['workflowRunId'],
+} as const;
+
+export const CreateAgentRequestSchema = {
+  type: 'object',
+  properties: {
+    name: {
+      type: 'string',
+      minLength: 1,
+    },
+    environmentIds: {
+      type: 'array',
+      items: {
+        type: 'integer',
+        format: 'int64',
+      },
+      uniqueItems: true,
+    },
+  },
+  required: ['name'],
+} as const;
+
+export const CreateAgentResponseSchema = {
+  type: 'object',
+  properties: {
+    id: {
+      type: 'integer',
+      format: 'int64',
+    },
+    name: {
+      type: 'string',
+    },
+    enrollmentToken: {
+      type: 'string',
+    },
+  },
+} as const;
+
+export const RegisterRequestSchema = {
+  type: 'object',
+  properties: {
+    enrollmentToken: {
+      type: 'string',
+    },
+  },
+} as const;
+
+export const RegisterResultSchema = {
+  type: 'object',
+  properties: {
+    agentToken: {
+      type: 'string',
+    },
+    agentName: {
+      type: 'string',
+    },
+  },
+} as const;
+
+export const JobDtoSchema = {
+  type: 'object',
+  properties: {
+    jobId: {
+      type: 'integer',
+      format: 'int64',
+    },
+    environmentName: {
+      type: 'string',
+    },
+    commitSha: {
+      type: 'string',
+    },
+    requestedBy: {
+      type: 'string',
+    },
+  },
+} as const;
+
+export const JobStatusRequestSchema = {
+  type: 'object',
+  properties: {
+    status: {
+      type: 'string',
+      enum: ['WAITING', 'QUEUED', 'IN_PROGRESS', 'DEPLOYMENT_SUCCESS', 'FAILED', 'IO_ERROR', 'CANCELLED', 'UNKNOWN'],
+    },
+  },
+} as const;
+
+export const CancelFlagResponseSchema = {
+  type: 'object',
+  properties: {
+    cancelRequested: {
+      type: 'boolean',
+    },
+  },
+} as const;
+
+export const JobLogRequestSchema = {
+  type: 'object',
+  properties: {
+    lines: {
+      type: 'array',
+      items: {
+        type: 'string',
+      },
+    },
+  },
 } as const;
 
 export const PaginatedWorkflowRunsResponseSchema = {
@@ -755,6 +894,22 @@ export const GitHubRepositoryRoleDtoSchema = {
       type: 'string',
     },
   },
+} as const;
+
+export const TumIdentityStatusDtoSchema = {
+  type: 'object',
+  properties: {
+    required: {
+      type: 'boolean',
+    },
+    linked: {
+      type: 'boolean',
+    },
+    idpAlias: {
+      type: 'string',
+    },
+  },
+  required: ['idpAlias', 'linked', 'required'],
 } as const;
 
 export const LabelInfoDtoSchema = {
@@ -1501,6 +1656,21 @@ export const PendingApprovalDtoSchema = {
   },
 } as const;
 
+export const DeploymentLogResponseSchema = {
+  type: 'object',
+  properties: {
+    lines: {
+      type: 'array',
+      items: {
+        type: 'string',
+      },
+    },
+    truncated: {
+      type: 'boolean',
+    },
+  },
+} as const;
+
 export const CommitInfoDtoSchema = {
   type: 'object',
   properties: {
@@ -1599,4 +1769,35 @@ export const BranchDetailsDtoSchema = {
     },
   },
   required: ['commitSha', 'name'],
+} as const;
+
+export const AgentDtoSchema = {
+  type: 'object',
+  properties: {
+    id: {
+      type: 'integer',
+      format: 'int64',
+    },
+    name: {
+      type: 'string',
+    },
+    enabled: {
+      type: 'boolean',
+    },
+    lastSeenAt: {
+      type: 'string',
+      format: 'date-time',
+    },
+    online: {
+      type: 'boolean',
+    },
+    environmentIds: {
+      type: 'array',
+      items: {
+        type: 'integer',
+        format: 'int64',
+      },
+      uniqueItems: true,
+    },
+  },
 } as const;

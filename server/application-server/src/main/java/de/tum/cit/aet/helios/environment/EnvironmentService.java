@@ -2,6 +2,8 @@ package de.tum.cit.aet.helios.environment;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
+import de.tum.cit.aet.helios.agent.AgentService;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
@@ -46,8 +48,10 @@ import org.kohsuke.github.GHRepository;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Log4j2
@@ -72,9 +76,28 @@ public class EnvironmentService {
   private final GitRepoRepository gitRepoRepository;
   private final GitHubService gitHubService;
   private final NatsNotificationPublisherService notificationPublisherService;
+  private final AgentRepository agentRepository;
+  private final AgentService agentService;
 
   public Optional<EnvironmentDto> getEnvironmentById(Long id) {
-    return findScopedById(id).map(EnvironmentDto::fromEnvironment);
+    return findScopedById(id)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    agentOnline(environment)));
+  }
+
+  /** Whether the agent of an AGENT environment is online; null for other methods. */
+  private Boolean agentOnline(Environment environment) {
+    if (environment.getDeploymentMethod() != Environment.DeploymentMethod.AGENT) {
+      return null;
+    }
+    return agentRepository.findByEnvironmentId(environment.getId()).stream()
+        .anyMatch(agent -> agentService.isOnline(agent.getLastSeenAt()));
   }
 
   public Optional<Environment.Type> getEnvironmentTypeById(Long id) {
@@ -107,7 +130,8 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment));
             })
         .collect(Collectors.toList());
   }
@@ -125,7 +149,8 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment));
             })
         .collect(Collectors.toList());
   }
@@ -609,6 +634,11 @@ public class EnvironmentService {
                                     "Workflow not found with ID: " + workflowId));
                 environment.setDeploymentWorkflow(wf);
               }
+              if (environmentDto.deploymentMethod() != null
+                  && environmentDto.deploymentMethod() != environment.getDeploymentMethod()) {
+                rejectMethodChangeWhileDeploymentActive(environment);
+                environment.setDeploymentMethod(environmentDto.deploymentMethod());
+              }
               updateRequiredPreDeploymentWorkflows(environment, environmentDto);
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());
@@ -813,6 +843,11 @@ public class EnvironmentService {
       return;
     }
 
+    // Agent jobs are never aged out here; only the agent silence timeout ends them.
+    if (deployment.isAgentDeployment()) {
+      throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
+    }
+
     OffsetDateTime statusUpdatedAt = deployment.getStatusUpdatedAt();
     boolean deploymentIsStale =
         statusUpdatedAt != null
@@ -825,6 +860,22 @@ public class EnvironmentService {
 
     deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
     heliosDeploymentRepository.save(deployment);
+  }
+
+  /**
+   * Refuses to switch the deployment method while the latest deployment is still waiting, queued
+   * or running: it would be left to a path that no longer serves the environment.
+   */
+  private void rejectMethodChangeWhileDeploymentActive(Environment environment) {
+    heliosDeploymentRepository
+        .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+        .filter(deployment -> isActiveDeploymentStatus(deployment.getStatus()))
+        .ifPresent(
+            deployment -> {
+              throw new ResponseStatusException(
+                  HttpStatus.CONFLICT,
+                  "The deployment method cannot be changed while a deployment is active.");
+            });
   }
 
   private boolean isActiveDeploymentStatus(HeliosDeployment.Status status) {
