@@ -11,7 +11,9 @@ deployment_repository:                         # local clone, set up by the oper
   branch: main                                 # fetched and checked out (detached) before every job
 ansible_inventory: hosts                       # relative to deployment_repository.dir
 
-vault:                                         # optional; if present, every job gets a token
+# vault: optional. Without this section no Vault login happens and jobs run without VAULT_ADDR and
+# VAULT_TOKEN (the pilot runs this way). If present, every job gets a token.
+vault:
   # All three keys are required. The files are read before every job (AppRole login).
   address: https://vault.aet.cit.tum.de
   role_id_file: /etc/helios-agent/vault-role-id        # mode 0600
@@ -20,9 +22,9 @@ vault:                                         # optional; if present, every job
 environments:                                  # the allow-list
   artemis-test1.artemis.cit.tum.de:            # Docker Compose based; must equal the Helios environment name
     inventory_group: artemistest1              # passed to --limit
-    playbook: playbooks/artemis-tests/artemis-tests.yml   # relative to the clone
+    playbook: playbooks/helios-runner/artemis-tests-deploy.yml  # relative to the clone
     timeout: 20m
   staging1.artemis.cit.tum.de:                 # VM based (WAR on several nodes)
     inventory_group: artemis_staging1_nodes
-    playbook: playbooks/artemis-staging1/nodes-version-update.yml
+    playbook: playbooks/helios-runner/artemis-staging1-deploy.yml
     timeout: 30m

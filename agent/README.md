@@ -3,9 +3,12 @@
 The deployment agent for the **Helios Runner** deployment method. It runs inside the private
 network, polls Helios for deployment jobs, validates each job against its local allow-list
 (`environments` in `config.yaml`), brings its clone of the deployment repository up to date, obtains
-a short-lived Vault token (AppRole, optional), runs `ansible-playbook` without a shell with the token
-only in its process environment, streams the output to Helios, revokes the token and reports
+a short-lived Vault token (AppRole, optional: without a `vault` section no token is requested), runs
+`ansible-playbook` without a shell with the token (if any) only in its process environment, streams the output to Helios, revokes the token and reports
 `DEPLOYMENT_SUCCESS`, `FAILED` or `CANCELLED`.
+
+Ansible is expected in a Python venv on the agent host and found through the `PATH` of the systemd
+unit; see the section "Ansible on the agent host" of the guide below.
 
 Installation, configuration and operation are described in the operator guide
 [`docs/admin/agents.rst`](../docs/admin/agents.rst); the design is in

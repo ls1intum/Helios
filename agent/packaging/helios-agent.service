@@ -15,6 +15,9 @@ ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/config.yaml
 #   Environment=HELIOS_ENROLLMENT_TOKEN=enr-...
 # Remove the drop-in after the registration.
 
+# If ansible-playbook is installed in a Python venv, put it on the agent's PATH (uncomment and adapt):
+#Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin
+
 # /var/lib/helios-agent holds the token file (token_file in config.yaml).
 StateDirectory=helios-agent
 StateDirectoryMode=0700
