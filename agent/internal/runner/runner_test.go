@@ -56,10 +56,12 @@ func spec(t *testing.T, timeout time.Duration) RunSpec {
 		EnvironmentName: "artemis-test1.artemis.cit.tum.de",
 		CommitSha:       sha,
 		RepoDir:         repo,
+		Playbook:        filepath.Join(repo, "playbooks/deploy.yml"),
 		Inventory:       "hosts",
 		Environment: config.EnvConfig{
+			Repository:     "ls1intum/artemis-ansible",
+			Inventory:      "hosts",
 			InventoryGroup: "artemistest1",
-			Playbook:       "playbooks/deploy.yml",
 			Timeout:        timeout,
 		},
 	}

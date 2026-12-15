@@ -14,8 +14,9 @@ import (
 )
 
 // This test replaces the interop check with a real Vault and Ansible (neither
-// is available in CI): real git with a temporary origin and clone, the real
-// runner, an httptest Vault and a fake ansible-playbook that records argv,
+// is available in CI): real git with a temporary origin and an existing clone
+// in the repositories directory (so playbooks.Sync fetches from the local
+// origin instead of cloning from GitHub), the real runner, an httptest Vault and a fake ansible-playbook that records argv,
 // working directory and VAULT_TOKEN into files (not into its output).
 
 type integrationSetup struct {
@@ -56,7 +57,7 @@ func setupIntegration(t *testing.T, playbookBody string, timeout time.Duration) 
 	}
 	s := &integrationSetup{
 		origin:   filepath.Join(base, "origin"),
-		clone:    filepath.Join(base, "clone"),
+		clone:    filepath.Join(base, "repositories", "ls1intum", "artemis-ansible"),
 		record:   filepath.Join(base, "record"),
 		agentLog: &syncBuffer{},
 	}
@@ -73,6 +74,9 @@ func setupIntegration(t *testing.T, playbookBody string, timeout time.Duration) 
 	}
 	runGit(t, s.origin, "add", ".")
 	runGit(t, s.origin, "commit", "-q", "-m", "initial")
+	if err := os.MkdirAll(filepath.Dir(s.clone), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	runGit(t, base, "clone", "-q", s.origin, s.clone)
 	// A commit after the clone: the job must run with it.
 	if err := os.WriteFile(filepath.Join(s.origin, "site.yml"), []byte("- hosts: all\n  tasks: []\n"), 0o644); err != nil {
@@ -97,17 +101,26 @@ func setupIntegration(t *testing.T, playbookBody string, timeout time.Duration) 
 
 	s.vault = newFakeVault(t)
 	cfg := testConfig(t)
-	cfg.DeploymentRepository = config.Repository{Dir: s.clone, Branch: "main"}
+	cfg.RepositoriesDir = filepath.Join(base, "repositories")
 	cfg.Environments = map[string]config.EnvConfig{
-		"env-a": {InventoryGroup: "group_a", Playbook: "site.yml", Timeout: timeout},
+		"env-a": {Repository: "ls1intum/artemis-ansible", Inventory: "hosts", InventoryGroup: "group_a", Timeout: timeout},
 	}
 	s.cfg = withVault(t, cfg, s.vault)
 	return s
 }
 
+// job returns a job for env-a with the integration repository's playbook;
+// the repository's case differs from the config on purpose.
+func (s *integrationSetup) job(id int64) api.Job {
+	return api.Job{
+		JobID: id, EnvironmentName: "env-a", CommitSha: goodSha,
+		PlaybookRepository: "LS1Intum/Artemis-Ansible", PlaybookBranch: "main", PlaybookPath: "site.yml",
+	}
+}
+
 func (s *integrationSetup) options() Options {
 	opts := fastOptions(nil) // the real runner
-	opts.UpdateRepo = nil    // the real repository update
+	opts.SyncRepo = nil      // the real repository fetch
 	opts.Logger = log.New(s.agentLog, "", 0)
 	return opts
 }
@@ -133,7 +146,7 @@ func (s *integrationSetup) check(t *testing.T, f *fakeHelios, jobID int64) {
 
 	lines := f.allLogLines(jobID)
 	want := runGit(t, s.origin, "rev-parse", "HEAD")
-	if !containsLine(lines, "deployment repository at "+want) {
+	if !containsLine(lines, "playbook repository ls1intum/artemis-ansible at "+want+" (branch main)") {
 		t.Fatalf("log does not name the new origin revision %s: %q", want, lines)
 	}
 	if got := runGit(t, s.clone, "rev-parse", "HEAD"); got != want {
@@ -170,7 +183,7 @@ func (s *integrationSetup) check(t *testing.T, f *fakeHelios, jobID int64) {
 
 func TestIntegration_gitVaultAnsible_success(t *testing.T) {
 	s := setupIntegration(t, "exit 0\n", time.Minute)
-	f := newFakeHelios(t, api.Job{JobID: 21, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, s.job(21))
 	start(t, s.cfg, f, s.options())
 	waitFor(t, "SUCCESS", hasStatus(f, "21:DEPLOYMENT_SUCCESS"))
 	s.check(t, f, 21)
@@ -178,7 +191,7 @@ func TestIntegration_gitVaultAnsible_success(t *testing.T) {
 
 func TestIntegration_gitVaultAnsible_cancel(t *testing.T) {
 	s := setupIntegration(t, "sleep 30\n", time.Minute)
-	f := newFakeHelios(t, api.Job{JobID: 22, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, s.job(22))
 	start(t, s.cfg, f, s.options())
 	waitFor(t, "the playbook to start", func() bool {
 		_, err := os.Stat(filepath.Join(s.record, "addr"))
@@ -191,7 +204,7 @@ func TestIntegration_gitVaultAnsible_cancel(t *testing.T) {
 
 func TestIntegration_gitVaultAnsible_timeout(t *testing.T) {
 	s := setupIntegration(t, "sleep 30\n", 500*time.Millisecond)
-	f := newFakeHelios(t, api.Job{JobID: 23, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, s.job(23))
 	start(t, s.cfg, f, s.options())
 	waitFor(t, "FAILED", hasStatus(f, "23:FAILED"))
 	s.check(t, f, 23)
@@ -200,19 +213,19 @@ func TestIntegration_gitVaultAnsible_timeout(t *testing.T) {
 	}
 }
 
-func TestIntegration_repositoryUpdateFails_nothingRuns(t *testing.T) {
+func TestIntegration_repositoryFetchFails_nothingRuns(t *testing.T) {
 	s := setupIntegration(t, "exit 0\n", time.Minute)
 	runGit(t, s.clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
-	f := newFakeHelios(t, api.Job{JobID: 24, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, s.job(24))
 	start(t, s.cfg, f, s.options())
 	waitFor(t, "FAILED", hasStatus(f, "24:FAILED"))
 	if _, err := os.Stat(filepath.Join(s.record, "args")); err == nil {
-		t.Fatal("ansible-playbook ran although the repository update failed")
+		t.Fatal("ansible-playbook ran although the repository fetch failed")
 	}
 	if logins, _, _ := s.vault.snapshot(); logins != 0 {
-		t.Fatalf("Vault login although the repository update failed (%d)", logins)
+		t.Fatalf("Vault login although the repository fetch failed (%d)", logins)
 	}
-	if !containsLine(f.allLogLines(24), "deployment repository") {
+	if !containsLine(f.allLogLines(24), "fetching the playbook repository failed") {
 		t.Fatalf("log does not name the failed step: %q", f.allLogLines(24))
 	}
 }

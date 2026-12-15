@@ -37,6 +37,11 @@ type Job struct {
 	EnvironmentName string `json:"environmentName"`
 	CommitSha       string `json:"commitSha"`
 	RequestedBy     string `json:"requestedBy"`
+	// The playbook location Helios resolved when the deployment was
+	// requested; all three are empty (null in JSON) when none was set.
+	PlaybookRepository string `json:"playbookRepository"`
+	PlaybookBranch     string `json:"playbookBranch"`
+	PlaybookPath       string `json:"playbookPath"`
 }
 
 // StatusError is returned for any non-2xx answer.

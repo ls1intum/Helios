@@ -189,27 +189,86 @@ func (f *fakeHelios) allLogLines(jobID int64) []string {
 
 func testConfig(t *testing.T) config.Config {
 	return config.Config{
-		HeliosURL:            "http://unused",
-		TokenFile:            filepath.Join(t.TempDir(), "token"),
-		PollInterval:         10 * time.Millisecond,
-		DeploymentRepository: config.Repository{Dir: "/opt/deploy", Branch: "main"},
-		AnsibleInventory:     "hosts",
+		HeliosURL:       "http://unused",
+		TokenFile:       filepath.Join(t.TempDir(), "token"),
+		PollInterval:    10 * time.Millisecond,
+		RepositoriesDir: "/var/lib/helios-agent/repositories",
 		Environments: map[string]config.EnvConfig{
-			"env-a": {InventoryGroup: "group_a", Playbook: "playbooks/a.yml", Timeout: time.Minute},
-			"env-b": {InventoryGroup: "group_b", Playbook: "playbooks/b.yml", Timeout: time.Minute},
+			"env-a": {Repository: testRepository, Inventory: "hosts", InventoryGroup: "group_a", Timeout: time.Minute},
+			"env-b": {Repository: testRepository, Inventory: "hosts", InventoryGroup: "group_b", Timeout: time.Minute,
+				GitHubTokenFile: "/etc/helios-agent/github-token"},
 		},
 	}
 }
 
-// testRevision is what the fake repository update reports.
+// The playbook location every testJob carries.
+const (
+	testRepository = "ls1intum/artemis-ansible"
+	testBranch     = "feature/helios-runner-wrappers"
+	testPlaybook   = "playbooks/helios-runner/deploy.yml"
+)
+
+// testJob returns a job with the test playbook location.
+func testJob(id int64, environment, sha string) api.Job {
+	return api.Job{
+		JobID: id, EnvironmentName: environment, CommitSha: sha,
+		PlaybookRepository: testRepository, PlaybookBranch: testBranch, PlaybookPath: testPlaybook,
+	}
+}
+
+// testRevision is what the fake repository sync reports.
 const testRevision = "fedcba9876543210fedcba9876543210fedcba98"
 
-func fakeUpdate(_ context.Context, dir, branch string) (string, error) { return testRevision, nil }
+// fakeClone is the directory the fake repository sync returns; it contains
+// testPlaybook. Set up by TestMain.
+var fakeClone string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "helios-agent-loop-test")
+	if err != nil {
+		panic(err)
+	}
+	if fakeClone, err = filepath.EvalSymlinks(dir); err != nil {
+		panic(err)
+	}
+	if err := os.MkdirAll(filepath.Join(fakeClone, filepath.Dir(testPlaybook)), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(fakeClone, testPlaybook), []byte("- hosts: all\n"), 0o644); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func fakeSync(_ context.Context, baseDir, repository, branch, tokenFile string) (string, string, error) {
+	return fakeClone, testRevision, nil
+}
+
+// syncCall records the arguments of one SyncRepo call.
+type syncCall struct{ baseDir, repository, branch, tokenFile string }
+
+// recordingSync returns a SyncRepo that behaves like fakeSync and records its calls.
+func recordingSync() (SyncFunc, func() []syncCall) {
+	var mu sync.Mutex
+	var calls []syncCall
+	return func(ctx context.Context, baseDir, repository, branch, tokenFile string) (string, string, error) {
+			mu.Lock()
+			calls = append(calls, syncCall{baseDir, repository, branch, tokenFile})
+			mu.Unlock()
+			return fakeSync(ctx, baseDir, repository, branch, tokenFile)
+		}, func() []syncCall {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]syncCall(nil), calls...)
+		}
+}
 
 func fastOptions(run RunFunc) Options {
 	return Options{
 		Run:               run,
-		UpdateRepo:        fakeUpdate,
+		SyncRepo:          fakeSync,
 		LogInterval:       5 * time.Millisecond,
 		HeartbeatInterval: time.Hour,
 		MinBackoff:        5 * time.Millisecond,
@@ -284,11 +343,153 @@ func containsLine(lines []string, sub string) bool {
 // ---------------------------------------------------------------- tests
 
 func TestLoop_unknownEnvironment_postsFailed(t *testing.T) {
-	f := newFakeHelios(t, api.Job{JobID: 1, EnvironmentName: "env-unknown", CommitSha: goodSha, RequestedBy: "alice"})
+	job := testJob(1, "env-unknown", goodSha)
+	job.RequestedBy = "alice"
+	f := newFakeHelios(t, job)
 	start(t, testConfig(t), f, fastOptions(neverRun(t)))
 	waitFor(t, "FAILED status", hasStatus(f, "1:FAILED"))
 	if !containsLine(f.allLogLines(1), "allow-list") {
 		t.Fatalf("expected a log line explaining the rejection, got %q", f.allLogLines(1))
+	}
+}
+
+func neverSync(t *testing.T) SyncFunc {
+	return func(_ context.Context, baseDir, repository, branch, tokenFile string) (string, string, error) {
+		t.Errorf("the repository must not be fetched, got %s %s", repository, branch)
+		return "", "", fmt.Errorf("unexpected sync")
+	}
+}
+
+func TestLoop_rejectsJobWithoutPlaybook(t *testing.T) {
+	job := testJob(1, "env-a", goodSha)
+	job.PlaybookRepository, job.PlaybookBranch, job.PlaybookPath = "", "", ""
+	opts := fastOptions(neverRun(t))
+	opts.SyncRepo = neverSync(t)
+	f := newFakeHelios(t, job)
+	start(t, testConfig(t), f, opts)
+	waitFor(t, "FAILED status", hasStatus(f, "1:FAILED"))
+	if !containsLine(f.allLogLines(1), "no Ansible playbook is set for this environment in Helios") {
+		t.Fatalf("expected a log line explaining the rejection, got %q", f.allLogLines(1))
+	}
+}
+
+func TestLoop_rejectsIncompletePlaybookLocation(t *testing.T) {
+	job := testJob(1, "env-a", goodSha)
+	job.PlaybookBranch = ""
+	opts := fastOptions(neverRun(t))
+	opts.SyncRepo = neverSync(t)
+	f := newFakeHelios(t, job)
+	start(t, testConfig(t), f, opts)
+	waitFor(t, "FAILED status", hasStatus(f, "1:FAILED"))
+	if !containsLine(f.allLogLines(1), "incomplete") {
+		t.Fatalf("expected a log line explaining the rejection, got %q", f.allLogLines(1))
+	}
+}
+
+func TestLoop_rejectsRepositoryNotAllowed(t *testing.T) {
+	job := testJob(1, "env-a", goodSha)
+	job.PlaybookRepository = "other/repo"
+	opts := fastOptions(neverRun(t))
+	opts.SyncRepo = neverSync(t)
+	f := newFakeHelios(t, job)
+	start(t, testConfig(t), f, opts)
+	waitFor(t, "FAILED status", hasStatus(f, "1:FAILED"))
+	if !containsLine(f.allLogLines(1), `repository "other/repo" is not allowed for env-a`) {
+		t.Fatalf("expected a log line explaining the rejection, got %q", f.allLogLines(1))
+	}
+}
+
+func TestLoop_acceptsRepositoryCaseInsensitive(t *testing.T) {
+	job := testJob(1, "env-a", goodSha)
+	job.PlaybookRepository = "LS1Intum/Artemis-Ansible"
+	syncRepo, calls := recordingSync()
+	opts := fastOptions(func(context.Context, runner.RunSpec, func(string)) (runner.Result, error) {
+		return runner.Success, nil
+	})
+	opts.SyncRepo = syncRepo
+	f := newFakeHelios(t, job)
+	start(t, testConfig(t), f, opts)
+	waitFor(t, "SUCCESS", hasStatus(f, "1:DEPLOYMENT_SUCCESS"))
+	// One clone per repository whatever the case in Helios: the configured name is fetched.
+	if c := calls(); len(c) != 1 || c[0].repository != testRepository {
+		t.Fatalf("sync calls = %+v, want one for %s", c, testRepository)
+	}
+}
+
+func TestLoop_rejectsInvalidBranchOrPath(t *testing.T) {
+	cases := []struct{ branch, path, want string }{
+		{"-x", testPlaybook, "branch"},
+		{"a..b", testPlaybook, "branch"},
+		{"main; touch x", testPlaybook, "branch"},
+		{testBranch, "../x.yml", "playbook path"},
+		{testBranch, "/etc/x.yml", "playbook path"},
+		{testBranch, "site.txt", "playbook path"},
+	}
+	for i, tc := range cases {
+		id := int64(i + 1)
+		job := testJob(id, "env-a", goodSha)
+		job.PlaybookBranch, job.PlaybookPath = tc.branch, tc.path
+		opts := fastOptions(neverRun(t))
+		opts.SyncRepo = neverSync(t)
+		f := newFakeHelios(t, job)
+		stop := start(t, testConfig(t), f, opts)
+		waitFor(t, fmt.Sprintf("FAILED for %q %q", tc.branch, tc.path), hasStatus(f, fmt.Sprintf("%d:FAILED", id)))
+		if !containsLine(f.allLogLines(id), tc.want) || !containsLine(f.allLogLines(id), "nothing was executed") {
+			t.Fatalf("%q %q: expected a log line about the %s, got %q", tc.branch, tc.path, tc.want, f.allLogLines(id))
+		}
+		stop()
+	}
+}
+
+func TestLoop_runsPlaybookFromJob(t *testing.T) {
+	var specs []runner.RunSpec
+	var mu sync.Mutex
+	run := func(_ context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		mu.Lock()
+		specs = append(specs, spec)
+		mu.Unlock()
+		return runner.Success, nil
+	}
+	syncRepo, calls := recordingSync()
+	opts := fastOptions(run)
+	opts.SyncRepo = syncRepo
+	f := newFakeHelios(t, testJob(1, "env-a", goodSha), testJob(2, "env-b", goodSha))
+	start(t, testConfig(t), f, opts)
+	waitFor(t, "both jobs", func() bool {
+		return hasStatus(f, "1:DEPLOYMENT_SUCCESS")() && hasStatus(f, "2:DEPLOYMENT_SUCCESS")()
+	})
+	wantCalls := []syncCall{
+		{"/var/lib/helios-agent/repositories", testRepository, testBranch, ""},
+		{"/var/lib/helios-agent/repositories", testRepository, testBranch, "/etc/helios-agent/github-token"},
+	}
+	if c := calls(); len(c) != 2 || c[0] != wantCalls[0] || c[1] != wantCalls[1] {
+		t.Fatalf("sync calls = %+v, want %+v", c, wantCalls)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(specs) != 2 {
+		t.Fatalf("%d runs, want 2", len(specs))
+	}
+	if specs[0].RepoDir != fakeClone || specs[0].Playbook != filepath.Join(fakeClone, testPlaybook) || specs[0].Inventory != "hosts" {
+		t.Fatalf("spec = %+v, want the playbook %s in %s", specs[0], testPlaybook, fakeClone)
+	}
+	lines := f.allLogLines(1)
+	if !containsLine(lines, "playbook repository "+testRepository+" at "+testRevision+" (branch "+testBranch+")") {
+		t.Fatalf("log does not name repository, branch and revision: %q", lines)
+	}
+	if !containsLine(lines, "playbook "+testPlaybook) {
+		t.Fatalf("log does not name the playbook: %q", lines)
+	}
+}
+
+func TestLoop_playbookMissingInClone_postsFailedWithoutRunning(t *testing.T) {
+	job := testJob(1, "env-a", goodSha)
+	job.PlaybookPath = "playbooks/missing.yml"
+	f := newFakeHelios(t, job)
+	start(t, testConfig(t), f, fastOptions(neverRun(t)))
+	waitFor(t, "FAILED", hasStatus(f, "1:FAILED"))
+	if lines := f.allLogLines(1); !containsLine(lines, "playbooks/missing.yml") || !containsLine(lines, "nothing was executed") {
+		t.Fatalf("expected a log line naming the missing playbook, got %q", lines)
 	}
 }
 
@@ -298,8 +499,8 @@ func TestLoop_reportsRunningPhaseOnlyOnceThePlaybookRuns(t *testing.T) {
 		return runner.Success, nil
 	}
 	f := newFakeHelios(t,
-		api.Job{JobID: 1, EnvironmentName: "env-unknown", CommitSha: goodSha},
-		api.Job{JobID: 2, EnvironmentName: "env-a", CommitSha: goodSha})
+		testJob(1, "env-unknown", goodSha),
+		testJob(2, "env-a", goodSha))
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "success of job 2", hasStatus(f, "2:"+api.StatusSuccess))
 	_, logs, _, _, _ := f.snapshot()
@@ -320,7 +521,7 @@ func TestLoop_reportsRunningPhaseOnlyOnceThePlaybookRuns(t *testing.T) {
 func TestLoop_badSha_postsFailedWithoutRunning(t *testing.T) {
 	for i, bad := range []string{"", "HEAD", "0123456789ABCDEF0123456789ABCDEF01234567", goodSha[:39], goodSha + "0", "--version", goodSha[:38] + "\n0"} {
 		id := int64(i + 1)
-		f := newFakeHelios(t, api.Job{JobID: id, EnvironmentName: "env-a", CommitSha: bad})
+		f := newFakeHelios(t, testJob(id, "env-a", bad))
 		stop := start(t, testConfig(t), f, fastOptions(neverRun(t)))
 		waitFor(t, "FAILED status for sha "+strconv.Quote(bad), hasStatus(f, fmt.Sprintf("%d:FAILED", id)))
 		if !containsLine(f.allLogLines(id), "commit") {
@@ -333,10 +534,10 @@ func TestLoop_badSha_postsFailedWithoutRunning(t *testing.T) {
 func TestLoop_neverExecutesAnythingFromJobPayload(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "x")
 	f := newFakeHelios(t,
-		api.Job{JobID: 1, EnvironmentName: "env-a; touch " + marker, CommitSha: goodSha},
-		api.Job{JobID: 2, EnvironmentName: "$(touch " + marker + ")", CommitSha: goodSha},
-		api.Job{JobID: 3, EnvironmentName: "env-a", CommitSha: goodSha + "; touch " + marker},
-		api.Job{JobID: 4, EnvironmentName: "../env-a", CommitSha: goodSha},
+		testJob(1, "env-a; touch "+marker, goodSha),
+		testJob(2, "$(touch "+marker+")", goodSha),
+		testJob(3, "env-a", goodSha+"; touch "+marker),
+		testJob(4, "../env-a", goodSha),
 	)
 	start(t, testConfig(t), f, fastOptions(neverRun(t)))
 	for id := 1; id <= 4; id++ {
@@ -368,8 +569,8 @@ func TestLoop_runsJobsSerially(t *testing.T) {
 		return runner.Success, nil
 	}
 	f := newFakeHelios(t,
-		api.Job{JobID: 1, EnvironmentName: "env-a", CommitSha: goodSha},
-		api.Job{JobID: 2, EnvironmentName: "env-b", CommitSha: goodSha},
+		testJob(1, "env-a", goodSha),
+		testJob(2, "env-b", goodSha),
 	)
 	f.pollWhileBusy = func() bool { return active.Load() > 0 }
 	start(t, testConfig(t), f, fastOptions(run))
@@ -410,12 +611,13 @@ func TestLoop_runsJobsSerially(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	want := runner.RunSpec{
-		EnvironmentName: "env-a", CommitSha: goodSha, RepoDir: "/opt/deploy", Inventory: "hosts",
-		Environment: config.EnvConfig{InventoryGroup: "group_a", Playbook: "playbooks/a.yml", Timeout: time.Minute},
+		EnvironmentName: "env-a", CommitSha: goodSha, RepoDir: fakeClone,
+		Playbook: filepath.Join(fakeClone, testPlaybook), Inventory: "hosts",
+		Environment: config.EnvConfig{Repository: testRepository, Inventory: "hosts", InventoryGroup: "group_a", Timeout: time.Minute},
 	}
 	got := specs[0]
 	if got.EnvironmentName != want.EnvironmentName || got.CommitSha != want.CommitSha || got.RepoDir != want.RepoDir ||
-		got.Inventory != want.Inventory || got.Environment != want.Environment {
+		got.Playbook != want.Playbook || got.Inventory != want.Inventory || got.Environment != want.Environment {
 		t.Fatalf("spec = %+v, want %+v", got, want)
 	}
 }
@@ -434,7 +636,7 @@ func TestLoop_failedRunPostsFailed(t *testing.T) {
 		logf("fatal: something broke")
 		return runner.Failed, fmt.Errorf("exit status 2")
 	}
-	f := newFakeHelios(t, api.Job{JobID: 5, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(5, "env-a", goodSha))
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "FAILED", hasStatus(f, "5:FAILED"))
 	if !containsLine(f.allLogLines(5), "exit status 2") {
@@ -455,7 +657,7 @@ func TestLoop_quietJob_sendsHeartbeat(t *testing.T) {
 			return runner.Cancelled, ctx.Err()
 		}
 	}
-	f := newFakeHelios(t, api.Job{JobID: 7, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(7, "env-a", goodSha))
 	opts := fastOptions(run)
 	opts.Clock = clock
 	opts.LogInterval = 2 * time.Second
@@ -487,7 +689,7 @@ func TestLoop_cancelFlag_postsCancelled(t *testing.T) {
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 3, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	f.cancelRequested.Store(true)
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "CANCELLED", hasStatus(f, "3:CANCELLED"))
@@ -498,7 +700,7 @@ func TestLoop_cancelFlag_viaHeartbeat(t *testing.T) {
 		<-ctx.Done() // silent until cancelled
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 3, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	f.cancelRequested.Store(true)
 	opts := fastOptions(run)
 	opts.HeartbeatInterval = 20 * time.Millisecond
@@ -514,7 +716,7 @@ func TestLoop_heliosDown_buffersAndResendsTerminalStatus(t *testing.T) {
 		}
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 11, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(11, "env-a", goodSha))
 	f.failLog = []string{"close", "503", "close", "502", "503", "close"}
 	f.failStatus = []string{"close", "503", "close", "500"}
 	start(t, testConfig(t), f, fastOptions(run))
@@ -545,7 +747,7 @@ func TestLoop_status409_stopsRetrying(t *testing.T) {
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 4, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(4, "env-a", goodSha))
 	f.failStatus = []string{"409"}
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "a poll after the job", func() bool {
@@ -562,7 +764,7 @@ func TestLoop_status404_stopsRetrying(t *testing.T) {
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 4, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(4, "env-a", goodSha))
 	f.failStatus = []string{"404"}
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "a poll after the job", func() bool {
@@ -707,7 +909,7 @@ func TestLoop_logFailingForever_stillReportsTerminalStatus(t *testing.T) {
 		logf("a line Helios cannot store")
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 12, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(12, "env-a", goodSha))
 	for i := 0; i < 1000; i++ {
 		f.failLog = append(f.failLog, "500")
 	}
@@ -720,7 +922,7 @@ func TestLoop_logFailingForAWhile_isStillDeliveredBeforeStatus(t *testing.T) {
 		logf("kept line")
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 13, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(13, "env-a", goodSha))
 	f.failLog = []string{"500", "503", "500"}
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "SUCCESS", hasStatus(f, "13:DEPLOYMENT_SUCCESS"))
@@ -737,7 +939,7 @@ func TestLoop_cancelForJobFinishedInHelios_stopsAndAccepts409(t *testing.T) {
 		close(stopped)
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 14, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(14, "env-a", goodSha))
 	// Helios already failed the job (silence timeout): it asks the agent to stop and refuses
 	// the CANCELLED report with 409.
 	f.cancelRequested.Store(true)

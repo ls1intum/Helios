@@ -1,9 +1,10 @@
 // Package loop is the agent's main loop: poll Helios for a job, validate it
-// against the allow-list, update the deployment repository, obtain a Vault
-// token, run the playbook, stream its log, honour cancellation, revoke the
-// token and report the terminal status. Jobs run strictly one after another and no
-// polling happens while a job runs; the log, heartbeat and status calls are
-// the agent's contact with Helios meanwhile.
+// against the allow-list, fetch the playbook repository named by the job,
+// obtain a Vault token, run the playbook, stream its log, honour
+// cancellation, revoke the token and report the terminal status. Jobs run
+// strictly one after another and no polling happens while a job runs; the
+// log, heartbeat and status calls are the agent's contact with Helios
+// meanwhile.
 package loop
 
 import (
@@ -48,9 +49,9 @@ type Client interface {
 // RunFunc runs one job; runner.Run in production.
 type RunFunc func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error)
 
-// UpdateFunc brings the deployment repository clone up to date and returns
-// its revision; playbooks.Update in production.
-type UpdateFunc func(ctx context.Context, dir, branch string) (revision string, err error)
+// SyncFunc clones or fetches repository below baseDir, checks out branch and
+// returns the clone directory and its revision; playbooks.Sync in production.
+type SyncFunc func(ctx context.Context, baseDir, repository, branch, tokenFile string) (dir, revision string, err error)
 
 // Clock abstracts time so tests can drive the log and heartbeat schedule.
 type Clock interface {
@@ -68,7 +69,7 @@ type Ticker interface {
 // Options tune the loop; zero values select the defaults.
 type Options struct {
 	Run               RunFunc
-	UpdateRepo        UpdateFunc
+	SyncRepo          SyncFunc
 	Clock             Clock
 	LogInterval       time.Duration // how often buffered log lines are sent
 	HeartbeatInterval time.Duration // empty log request after this much silence
@@ -83,8 +84,8 @@ func (o Options) withDefaults() Options {
 	if o.Run == nil {
 		o.Run = runner.Run
 	}
-	if o.UpdateRepo == nil {
-		o.UpdateRepo = playbooks.Update
+	if o.SyncRepo == nil {
+		o.SyncRepo = playbooks.Sync
 	}
 	if o.Clock == nil {
 		o.Clock = realClock{}
@@ -197,9 +198,14 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 		return
 	}
 
-	buf.Add(fmt.Sprintf("[helios-agent] deploying commit %s to %s: playbook %s, inventory %s, group %s, timeout %v",
-		job.CommitSha, job.EnvironmentName, env.Playbook, l.cfg.AnsibleInventory, env.InventoryGroup, env.Timeout))
-	prep, err := l.prepare(ctx, job.JobID, buf)
+	if reason := checkPlaybookLocation(job, env); reason != "" {
+		l.reject(ctx, job.JobID, buf, reason)
+		return
+	}
+
+	buf.Add(fmt.Sprintf("[helios-agent] deploying commit %s to %s: playbook %s from %s (branch %s), inventory %s, group %s, timeout %v",
+		job.CommitSha, job.EnvironmentName, job.PlaybookPath, env.Repository, job.PlaybookBranch, env.Inventory, env.InventoryGroup, env.Timeout))
+	prep, err := l.prepare(ctx, job, env, buf)
 	if err != nil {
 		msg := err.Error() + "; nothing was executed"
 		l.logf("job %d: %s", job.JobID, msg)
@@ -213,8 +219,31 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 	l.finish(ctx, job.JobID, buf, status, api.PhaseRunning)
 }
 
+// checkPlaybookLocation validates the job's playbook location against the
+// environment's configuration and returns why it is rejected, or "".
+func checkPlaybookLocation(job api.Job, env config.EnvConfig) string {
+	switch {
+	case job.PlaybookRepository == "" && job.PlaybookBranch == "" && job.PlaybookPath == "":
+		return "no Ansible playbook is set for this environment in Helios; set one in Setup Helios Runner or on the environment"
+	case job.PlaybookRepository == "" || job.PlaybookBranch == "" || job.PlaybookPath == "":
+		return fmt.Sprintf("the playbook location from Helios is incomplete (repository %s, branch %s, path %s)",
+			quote(job.PlaybookRepository), quote(job.PlaybookBranch), quote(job.PlaybookPath))
+	// ValidRepository first: EqualFold alone would also match non-ASCII look-alikes.
+	case !config.ValidRepository(job.PlaybookRepository) || !strings.EqualFold(job.PlaybookRepository, env.Repository):
+		return fmt.Sprintf("repository %s is not allowed for %s; this agent's config allows only %s",
+			quote(job.PlaybookRepository), job.EnvironmentName, env.Repository)
+	case !config.ValidBranch(job.PlaybookBranch):
+		return fmt.Sprintf("branch %s is not a valid branch name", quote(job.PlaybookBranch))
+	case !config.ValidPlaybookPath(job.PlaybookPath):
+		return fmt.Sprintf("playbook path %s is not a relative .yml or .yaml path inside the repository", quote(job.PlaybookPath))
+	}
+	return ""
+}
+
 // prepared is the outcome of the prepare step.
 type prepared struct {
+	// repoDir is the clone; playbook is the absolute playbook path inside it.
+	repoDir, playbook string
 	// env is appended to the playbook's process environment (VAULT_ADDR and
 	// VAULT_TOKEN, or nothing without a vault section). Never logged.
 	env []string
@@ -225,23 +254,28 @@ type prepared struct {
 	token string
 }
 
-// prepare updates the deployment repository and, if a vault section is
-// configured, obtains a Vault token. An error names the failed step; it never
-// contains the token.
-func (l *agentLoop) prepare(ctx context.Context, jobID int64, buf *runner.LogBuffer) (prepared, error) {
+// prepare fetches the playbook repository, checks that the playbook is
+// inside the clone and, if a vault section is configured, obtains a Vault
+// token. An error names the failed step; it never contains a token.
+func (l *agentLoop) prepare(ctx context.Context, job api.Job, env config.EnvConfig, buf *runner.LogBuffer) (prepared, error) {
 	none := prepared{release: func() {}}
-	repo := l.cfg.DeploymentRepository
-	buf.Add(fmt.Sprintf("[helios-agent] updating deployment repository %s (branch %s)", repo.Dir, repo.Branch))
-	rev, err := l.opts.UpdateRepo(ctx, repo.Dir, repo.Branch)
+	// The configured name, not the job's spelling: one clone per repository.
+	buf.Add(fmt.Sprintf("[helios-agent] fetching playbook repository %s (branch %s)", env.Repository, job.PlaybookBranch))
+	dir, rev, err := l.opts.SyncRepo(ctx, l.cfg.RepositoriesDir, env.Repository, job.PlaybookBranch, env.GitHubTokenFile)
 	if err != nil {
-		return none, fmt.Errorf("updating the deployment repository failed: %v", err)
+		return none, fmt.Errorf("fetching the playbook repository failed: %v", err)
 	}
-	buf.Add("[helios-agent] deployment repository at " + rev)
-	l.logf("job %d: deployment repository at %s", jobID, rev)
+	buf.Add(fmt.Sprintf("[helios-agent] playbook repository %s at %s (branch %s)", env.Repository, rev, job.PlaybookBranch))
+	l.logf("job %d: playbook repository %s at %s (branch %s)", job.JobID, env.Repository, rev, job.PlaybookBranch)
+	playbook, err := playbooks.ResolvePlaybook(dir, job.PlaybookPath)
+	if err != nil {
+		return none, err
+	}
 
 	if l.cfg.Vault == nil {
-		return none, nil
+		return prepared{repoDir: dir, playbook: playbook, release: func() {}}, nil
 	}
+	jobID := job.JobID
 	vc := vault.Client{Address: l.cfg.Vault.Address, RoleIDFile: l.cfg.Vault.RoleIDFile, SecretIDFile: l.cfg.Vault.SecretIDFile}
 	token, err := vc.Login(ctx)
 	if err != nil {
@@ -263,7 +297,8 @@ func (l *agentLoop) prepare(ctx context.Context, jobID int64, buf *runner.LogBuf
 		}
 		buf.Add("[helios-agent] Vault token revoked")
 	}
-	return prepared{env: []string{"VAULT_ADDR=" + vc.Address, "VAULT_TOKEN=" + token}, release: release, token: token}, nil
+	return prepared{repoDir: dir, playbook: playbook, env: []string{"VAULT_ADDR=" + vc.Address, "VAULT_TOKEN=" + token},
+		release: release, token: token}, nil
 }
 
 func (l *agentLoop) reject(ctx context.Context, jobID int64, buf *runner.LogBuffer, reason string) {
@@ -281,8 +316,9 @@ func (l *agentLoop) execute(ctx context.Context, job api.Job, env config.EnvConf
 	spec := runner.RunSpec{
 		EnvironmentName: job.EnvironmentName,
 		CommitSha:       job.CommitSha,
-		RepoDir:         l.cfg.DeploymentRepository.Dir,
-		Inventory:       l.cfg.AnsibleInventory,
+		RepoDir:         prep.repoDir,
+		Playbook:        prep.playbook,
+		Inventory:       env.Inventory,
 		Environment:     env,
 		Env:             prep.env,
 	}

@@ -72,8 +72,8 @@ func runMain(args []string, stderr io.Writer) int {
 	if cfg.Vault != nil {
 		vaultInfo = "Vault token per job from " + cfg.Vault.Address
 	}
-	logger.Printf("helios-agent %s starting: Helios %s, %d allow-listed environment(s), deployment repository %s (branch %s), %s",
-		version, cfg.HeliosURL, len(cfg.Environments), cfg.DeploymentRepository.Dir, cfg.DeploymentRepository.Branch, vaultInfo)
+	logger.Printf("helios-agent %s starting: Helios %s, %d allow-listed environment(s), repositories in %s, %s",
+		version, cfg.HeliosURL, len(cfg.Environments), cfg.RepositoriesDir, vaultInfo)
 
 	client := api.New(cfg.HeliosURL, "", nil)
 	token, err := obtainToken(ctx, client, cfg.TokenFile, enrollmentToken, logger)

@@ -62,13 +62,16 @@ func (r Result) String() string {
 }
 
 // RunSpec is everything needed to run one job. EnvironmentName and CommitSha
-// must already be validated (allow-list key and ^[0-9a-f]{40}$); Environment
-// comes from the agent's own configuration.
+// must already be validated (allow-list key and ^[0-9a-f]{40}$) and Playbook
+// resolved inside RepoDir; Environment comes from the agent's own
+// configuration.
 type RunSpec struct {
 	EnvironmentName string
 	CommitSha       string
-	// RepoDir is the absolute path of the deployment repository clone.
+	// RepoDir is the absolute path of the playbook repository clone.
 	RepoDir string
+	// Playbook is the absolute path of the playbook inside RepoDir.
+	Playbook string
 	// Inventory is relative to RepoDir.
 	Inventory   string
 	Environment config.EnvConfig
@@ -82,7 +85,7 @@ type RunSpec struct {
 // Args returns the ansible-playbook arguments (without the program name).
 func (s RunSpec) Args() []string {
 	return []string{
-		filepath.Join(s.RepoDir, s.Environment.Playbook),
+		s.Playbook,
 		"-i", filepath.Join(s.RepoDir, s.Inventory),
 		"--limit", s.Environment.InventoryGroup,
 		"-e", "artifact_ref=" + s.CommitSha,

@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"helios-agent/internal/api"
 	"helios-agent/internal/config"
 	"helios-agent/internal/runner"
 )
@@ -108,54 +107,28 @@ func waitRevoked(t *testing.T, v *fakeVault, n int) []string {
 
 // ---------------------------------------------------------------- tests
 
-func TestLoop_logsDeploymentRepositoryRevision(t *testing.T) {
-	var gotDir, gotBranch string
-	var mu sync.Mutex
-	run := func(_ context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
-		return runner.Success, nil
-	}
-	opts := fastOptions(run)
-	opts.UpdateRepo = func(_ context.Context, dir, branch string) (string, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		gotDir, gotBranch = dir, branch
-		return testRevision, nil
-	}
-	f := newFakeHelios(t, api.Job{JobID: 1, EnvironmentName: "env-a", CommitSha: goodSha})
-	start(t, testConfig(t), f, opts)
-	waitFor(t, "SUCCESS", hasStatus(f, "1:DEPLOYMENT_SUCCESS"))
-	if !containsLine(f.allLogLines(1), "deployment repository at "+testRevision) {
-		t.Fatalf("revision not in the job log: %q", f.allLogLines(1))
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if gotDir != "/opt/deploy" || gotBranch != "main" {
-		t.Fatalf("Update(%q, %q), want the configured clone and branch", gotDir, gotBranch)
-	}
-}
-
 func TestLoop_repoUpdateFails_postsFailedWithoutRunning(t *testing.T) {
 	v := newFakeVault(t)
 	opts := fastOptions(neverRun(t))
-	opts.UpdateRepo = func(ctx context.Context, dir, branch string) (string, error) {
-		return "", errors.New("git fetch --prune origin: exit status 128: could not read from remote repository")
+	opts.SyncRepo = func(ctx context.Context, baseDir, repository, branch, tokenFile string) (string, string, error) {
+		return "", "", errors.New("git fetch --prune origin: exit status 128: could not read from remote repository")
 	}
-	f := newFakeHelios(t, api.Job{JobID: 2, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(2, "env-a", goodSha))
 	start(t, withVault(t, testConfig(t), v), f, opts)
 	waitFor(t, "FAILED", hasStatus(f, "2:FAILED"))
 	lines := f.allLogLines(2)
-	if !containsLine(lines, "deployment repository") || !containsLine(lines, "could not read from remote") {
+	if !containsLine(lines, "fetching the playbook repository failed") || !containsLine(lines, "could not read from remote") {
 		t.Fatalf("expected a log line naming the repository step and the reason, got %q", lines)
 	}
 	if logins, _, _ := v.snapshot(); logins != 0 {
-		t.Fatalf("Vault login after a failed repository update (%d logins)", logins)
+		t.Fatalf("Vault login after a failed repository fetch (%d logins)", logins)
 	}
 }
 
 func TestLoop_vaultDown_postsFailedWithoutRunning(t *testing.T) {
 	v := newFakeVault(t)
 	v.down = true
-	f := newFakeHelios(t, api.Job{JobID: 3, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(neverRun(t)))
 	waitFor(t, "FAILED", hasStatus(f, "3:FAILED"))
 	lines := f.allLogLines(3)
@@ -171,7 +144,7 @@ func TestLoop_vaultUnreachable_postsFailedWithoutRunning(t *testing.T) {
 	v := newFakeVault(t)
 	cfg := withVault(t, testConfig(t), v)
 	v.srv.Close()
-	f := newFakeHelios(t, api.Job{JobID: 3, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	start(t, cfg, f, fastOptions(neverRun(t)))
 	waitFor(t, "FAILED", hasStatus(f, "3:FAILED"))
 	if !containsLine(f.allLogLines(3), "Vault login failed") {
@@ -192,7 +165,7 @@ func TestLoop_revokesTokenAfterRun(t *testing.T) {
 		}
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 4, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(4, "env-a", goodSha))
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	waitFor(t, "SUCCESS", hasStatus(f, "4:DEPLOYMENT_SUCCESS"))
 	revoked := waitRevoked(t, v, 1)
@@ -218,7 +191,7 @@ func TestLoop_revokesTokenAfterFailedRun(t *testing.T) {
 	run := func(ctx context.Context, s runner.RunSpec, logf func(string)) (runner.Result, error) {
 		return runner.Failed, errors.New("timeout after 1m0s")
 	}
-	f := newFakeHelios(t, api.Job{JobID: 4, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(4, "env-a", goodSha))
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	waitFor(t, "FAILED", hasStatus(f, "4:FAILED"))
 	waitRevoked(t, v, 1)
@@ -230,7 +203,7 @@ func TestLoop_revokesTokenAfterCancel(t *testing.T) {
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 5, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(5, "env-a", goodSha))
 	f.cancelRequested.Store(true)
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	waitFor(t, "CANCELLED", hasStatus(f, "5:CANCELLED"))
@@ -248,7 +221,7 @@ func TestLoop_revokesTokenOnShutdown(t *testing.T) {
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 6, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(6, "env-a", goodSha))
 	stop := start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	<-started
 	stop() // the job's context is cancelled: revoking must use its own context
@@ -269,7 +242,7 @@ func TestLoop_noVaultSection_runsWithoutToken(t *testing.T) {
 		mu.Unlock()
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 7, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(7, "env-a", goodSha))
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "SUCCESS", hasStatus(f, "7:DEPLOYMENT_SUCCESS"))
 	mu.Lock()
@@ -289,8 +262,8 @@ func TestLoop_agentNeverLogsToken(t *testing.T) {
 	opts := fastOptions(run)
 	opts.Logger = log.New(&agentLog, "", 0)
 	f := newFakeHelios(t,
-		api.Job{JobID: 8, EnvironmentName: "env-a", CommitSha: goodSha},
-		api.Job{JobID: 9, EnvironmentName: "env-b", CommitSha: goodSha},
+		testJob(8, "env-a", goodSha),
+		testJob(9, "env-b", goodSha),
 	)
 	start(t, withVault(t, testConfig(t), v), f, opts)
 	waitFor(t, "both jobs", func() bool {
@@ -322,7 +295,7 @@ func TestLoop_shutdown_reportsStatusEvenIfLogFlushHangs(t *testing.T) {
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, api.Job{JobID: 10, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(10, "env-a", goodSha))
 	opts := fastOptions(run)
 	opts.ShutdownTimeout = 400 * time.Millisecond
 	stop := start(t, testConfig(t), f, opts)
@@ -345,7 +318,7 @@ func TestLoop_tokenEchoedByPlaybook_isRedactedInJobLog(t *testing.T) {
 		logf("debug: VAULT_TOKEN=" + tok + " (again: " + tok + ")")
 		return runner.Success, nil
 	}
-	f := newFakeHelios(t, api.Job{JobID: 15, EnvironmentName: "env-a", CommitSha: goodSha})
+	f := newFakeHelios(t, testJob(15, "env-a", goodSha))
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	waitFor(t, "SUCCESS", hasStatus(f, "15:DEPLOYMENT_SUCCESS"))
 	_, issued, _ := v.snapshot()

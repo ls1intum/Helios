@@ -35,7 +35,9 @@ func TestPoll_204ReturnsNilJob(t *testing.T) {
 func TestPoll_200ReturnsJob(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"jobId":42,"environmentName":"env-a","commitSha":"0123456789abcdef0123456789abcdef01234567","requestedBy":"alice"}`)
+		io.WriteString(w, `{"jobId":42,"environmentName":"env-a","commitSha":"0123456789abcdef0123456789abcdef01234567","requestedBy":"alice",`+
+			`"playbookRepository":"ls1intum/artemis-ansible","playbookBranch":"feature/helios-runner-wrappers",`+
+			`"playbookPath":"playbooks/helios-runner/artemis-tests-deploy.yml"}`)
 	}))
 	defer srv.Close()
 
@@ -43,9 +45,28 @@ func TestPoll_200ReturnsJob(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Poll: %v", err)
 	}
-	want := Job{JobID: 42, EnvironmentName: "env-a", CommitSha: "0123456789abcdef0123456789abcdef01234567", RequestedBy: "alice"}
+	want := Job{JobID: 42, EnvironmentName: "env-a", CommitSha: "0123456789abcdef0123456789abcdef01234567", RequestedBy: "alice",
+		PlaybookRepository: "ls1intum/artemis-ansible", PlaybookBranch: "feature/helios-runner-wrappers",
+		PlaybookPath: "playbooks/helios-runner/artemis-tests-deploy.yml"}
 	if job == nil || *job != want {
 		t.Fatalf("job = %+v, want %+v", job, want)
+	}
+}
+
+func TestPoll_nullPlaybookLocationIsEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"jobId":42,"environmentName":"env-a","commitSha":"0123456789abcdef0123456789abcdef01234567",`+
+			`"requestedBy":"alice","playbookRepository":null,"playbookBranch":null,"playbookPath":null}`)
+	}))
+	defer srv.Close()
+
+	job, err := New(srv.URL, "agt-1-secret", srv.Client()).Poll(context.Background())
+	if err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if job.PlaybookRepository != "" || job.PlaybookBranch != "" || job.PlaybookPath != "" {
+		t.Fatalf("job = %+v, want an empty playbook location", job)
 	}
 }
 
