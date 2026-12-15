@@ -1,9 +1,10 @@
 // Package config loads and validates the agent's config.yaml.
 //
 // The environments map is the agent's allow-list: a job is only ever run for
-// an environment name that is a key of it, with the playbook, inventory group
-// and timeout configured here. Everything path-like stays inside the clone of
-// the deployment repository.
+// an environment name that is a key of it, from the repository, with the
+// inventory, inventory group and timeout configured here. Which playbook of
+// that repository runs is part of the job. Everything path-like stays inside
+// the clone of the repository.
 package config
 
 import (
@@ -26,20 +27,60 @@ import (
 // DefaultPollInterval is used when poll_interval is not set.
 const DefaultPollInterval = 5 * time.Second
 
-// DefaultBranch is used when deployment_repository.branch is not set.
-const DefaultBranch = "main"
+// DefaultRepositoriesDir is used when repositories_dir is not set.
+const DefaultRepositoriesDir = "/var/lib/helios-agent/repositories"
 
-// branchPattern is the branch syntax the repository update accepts.
-var branchPattern = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+// The playbook location syntax, the same on the Helios server.
+var (
+	repositoryPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	branchPattern     = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
+	playbookPattern   = regexp.MustCompile(`^[A-Za-z0-9._/-]+\.ya?ml$`)
+)
+
+// ValidRepository reports whether r is an "owner/name" GitHub repository.
+// Unlike on the server, "." and ".." are rejected as owner or name: the
+// clone lives in <repositories_dir>/<owner>/<name>.
+func ValidRepository(r string) bool {
+	if !repositoryPattern.MatchString(r) {
+		return false
+	}
+	for _, part := range strings.Split(r, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidBranch reports whether b is a branch name git cannot mistake for an
+// option or a range.
+func ValidBranch(b string) bool {
+	return branchPattern.MatchString(b) && !strings.Contains(b, "..") &&
+		!strings.HasPrefix(b, "-") && !strings.HasPrefix(b, "/")
+}
+
+// ValidPlaybookPath reports whether p is a relative .yml or .yaml path
+// without a ".." segment.
+func ValidPlaybookPath(p string) bool {
+	if !playbookPattern.MatchString(p) || strings.HasPrefix(p, "/") || strings.HasPrefix(p, "-") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // Config is the validated agent configuration.
 type Config struct {
-	HeliosURL            string
-	TokenFile            string
-	PollInterval         time.Duration
-	DeploymentRepository Repository
-	// AnsibleInventory is relative to DeploymentRepository.Dir.
-	AnsibleInventory string
+	HeliosURL    string
+	TokenFile    string
+	PollInterval time.Duration
+	// RepositoriesDir is absolute after Load; each repository is cloned into
+	// <RepositoriesDir>/<owner>/<name>.
+	RepositoriesDir string
 	// Environments is the allow-list, keyed by the exact Helios environment name.
 	Environments map[string]EnvConfig
 	// Vault is nil when the config has no vault section; jobs then run
@@ -54,32 +95,27 @@ type Vault struct {
 	SecretIDFile string
 }
 
-// Repository is the local clone of the deployment repository.
-type Repository struct {
-	// Dir is absolute after Load.
-	Dir    string
-	Branch string
-}
-
 // EnvConfig describes how one allow-listed environment is deployed.
 type EnvConfig struct {
+	// Repository is the only "owner/name" whose playbooks may run for this
+	// environment, lower-cased.
+	Repository string
+	// Inventory is relative to the clone of Repository.
+	Inventory      string
 	InventoryGroup string
-	// Playbook is relative to Repository.Dir.
-	Playbook string
-	Timeout  time.Duration
+	Timeout        time.Duration
+	// GitHubTokenFile is the absolute path of a file holding a token with
+	// read access to Repository, or "" for a public repository.
+	GitHubTokenFile string
 }
 
 type fileConfig struct {
-	HeliosURL            string        `yaml:"helios_url"`
-	TokenFile            string        `yaml:"token_file"`
-	PollInterval         time.Duration `yaml:"poll_interval"`
-	DeploymentRepository struct {
-		Dir    string `yaml:"dir"`
-		Branch string `yaml:"branch"`
-	} `yaml:"deployment_repository"`
-	AnsibleInventory string                   `yaml:"ansible_inventory"`
-	Vault            *fileVault               `yaml:"vault"`
-	Environments     map[string]fileEnvConfig `yaml:"environments"`
+	HeliosURL       string                   `yaml:"helios_url"`
+	TokenFile       string                   `yaml:"token_file"`
+	PollInterval    time.Duration            `yaml:"poll_interval"`
+	RepositoriesDir string                   `yaml:"repositories_dir"`
+	Vault           *fileVault               `yaml:"vault"`
+	Environments    map[string]fileEnvConfig `yaml:"environments"`
 
 	// vaultKeyPresent is true when the document has a top-level vault key,
 	// even with an empty value (which leaves Vault nil).
@@ -93,9 +129,39 @@ type fileVault struct {
 }
 
 type fileEnvConfig struct {
-	InventoryGroup string        `yaml:"inventory_group"`
-	Playbook       string        `yaml:"playbook"`
-	Timeout        time.Duration `yaml:"timeout"`
+	Repository      string        `yaml:"repository"`
+	GitHubTokenFile string        `yaml:"github_token_file"`
+	Inventory       string        `yaml:"inventory"`
+	InventoryGroup  string        `yaml:"inventory_group"`
+	Timeout         time.Duration `yaml:"timeout"`
+}
+
+// checkOldFormat explains the keys of the previous format, which strict
+// decoding would only report as unknown.
+func checkOldFormat(keys map[string]any) error {
+	var errs []error
+	if _, ok := keys["deployment_repository"]; ok {
+		errs = append(errs, errors.New("deployment_repository was replaced by repositories_dir and per-environment repository"))
+	}
+	if _, ok := keys["ansible_inventory"]; ok {
+		errs = append(errs, errors.New("ansible_inventory was replaced by per-environment inventory"))
+	}
+	if envs, ok := keys["environments"].(map[string]any); ok {
+		names := make([]string, 0, len(envs))
+		for name := range envs {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if env, ok := envs[name].(map[string]any); ok {
+				if _, ok := env["playbook"]; ok {
+					errs = append(errs, fmt.Errorf("environments[%q].playbook is no longer configured on the agent; "+
+						"set the playbook location in Helios", name))
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Load reads and validates the configuration file at path.
@@ -104,16 +170,19 @@ func Load(path string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
+	var keys map[string]any
+	if err := yaml.Unmarshal(raw, &keys); err == nil {
+		if err := checkOldFormat(keys); err != nil {
+			return Config{}, fmt.Errorf("invalid config %s: %w", path, err)
+		}
+	}
 	var fc fileConfig
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true) // reject unknown and misspelled keys
 	if err := dec.Decode(&fc); err != nil {
 		return Config{}, fmt.Errorf("parse config %s: %w", path, err)
 	}
-	var keys map[string]any
-	if err := yaml.Unmarshal(raw, &keys); err == nil {
-		_, fc.vaultKeyPresent = keys["vault"]
-	}
+	_, fc.vaultKeyPresent = keys["vault"]
 	cfg, err := fc.validate()
 	if err != nil {
 		return Config{}, fmt.Errorf("invalid config %s: %w", path, err)
@@ -126,15 +195,11 @@ func (fc fileConfig) validate() (Config, error) {
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
 
 	cfg := Config{
-		HeliosURL:        strings.TrimSpace(fc.HeliosURL),
-		TokenFile:        fc.TokenFile,
-		PollInterval:     fc.PollInterval,
-		AnsibleInventory: fc.AnsibleInventory,
-		DeploymentRepository: Repository{
-			Dir:    fc.DeploymentRepository.Dir,
-			Branch: fc.DeploymentRepository.Branch,
-		},
-		Environments: make(map[string]EnvConfig, len(fc.Environments)),
+		HeliosURL:       strings.TrimSpace(fc.HeliosURL),
+		TokenFile:       fc.TokenFile,
+		PollInterval:    fc.PollInterval,
+		RepositoriesDir: fc.RepositoriesDir,
+		Environments:    make(map[string]EnvConfig, len(fc.Environments)),
 	}
 
 	if cfg.HeliosURL == "" {
@@ -152,23 +217,13 @@ func (fc fileConfig) validate() (Config, error) {
 		fail("poll_interval must be positive, got %v", cfg.PollInterval)
 	}
 
-	if cfg.DeploymentRepository.Dir == "" {
-		fail("deployment_repository.dir is required")
-	} else if abs, err := filepath.Abs(cfg.DeploymentRepository.Dir); err != nil {
-		fail("deployment_repository.dir: %v", err)
+	if cfg.RepositoriesDir == "" {
+		cfg.RepositoriesDir = DefaultRepositoriesDir
+	}
+	if abs, err := filepath.Abs(cfg.RepositoriesDir); err != nil {
+		fail("repositories_dir: %v", err)
 	} else {
-		cfg.DeploymentRepository.Dir = abs
-	}
-	if cfg.DeploymentRepository.Branch == "" {
-		cfg.DeploymentRepository.Branch = DefaultBranch
-	} else if strings.HasPrefix(cfg.DeploymentRepository.Branch, "-") {
-		fail("deployment_repository.branch must not start with '-'")
-	} else if !branchPattern.MatchString(cfg.DeploymentRepository.Branch) {
-		fail("deployment_repository.branch must match %s, got %q", branchPattern, cfg.DeploymentRepository.Branch)
-	}
-
-	if err := checkInsideRepo(cfg.AnsibleInventory); err != nil {
-		fail("ansible_inventory %v", err)
+		cfg.RepositoriesDir = abs
 	}
 
 	switch {
@@ -207,16 +262,31 @@ func (fc fileConfig) validate() (Config, error) {
 		if err := checkEnvironmentName(name); err != nil {
 			fail("environment name %q %v", name, err)
 		}
+		repository := strings.ToLower(strings.TrimSpace(env.Repository))
+		if repository == "" {
+			fail("environments[%q].repository is required", name)
+		} else if !ValidRepository(repository) {
+			fail("environments[%q].repository must be a GitHub repository \"owner/name\", got %q", name, env.Repository)
+		}
+		if env.GitHubTokenFile != "" && !filepath.IsAbs(env.GitHubTokenFile) {
+			fail("environments[%q].github_token_file must be an absolute path, got %q", name, env.GitHubTokenFile)
+		}
+		if err := checkInsideRepo(env.Inventory); err != nil {
+			fail("environments[%q].inventory %v", name, err)
+		}
 		if strings.TrimSpace(env.InventoryGroup) == "" {
 			fail("environments[%q].inventory_group is required", name)
-		}
-		if err := checkInsideRepo(env.Playbook); err != nil {
-			fail("environments[%q].playbook %v", name, err)
 		}
 		if env.Timeout <= 0 {
 			fail("environments[%q].timeout must be positive, got %v", name, env.Timeout)
 		}
-		cfg.Environments[name] = EnvConfig{InventoryGroup: env.InventoryGroup, Playbook: env.Playbook, Timeout: env.Timeout}
+		cfg.Environments[name] = EnvConfig{
+			Repository:      repository,
+			Inventory:       env.Inventory,
+			InventoryGroup:  env.InventoryGroup,
+			Timeout:         env.Timeout,
+			GitHubTokenFile: env.GitHubTokenFile,
+		}
 	}
 
 	if len(errs) > 0 {
@@ -254,10 +324,10 @@ func checkInsideRepo(p string) error {
 		return errors.New("is required")
 	}
 	if filepath.IsAbs(p) {
-		return fmt.Errorf("must be relative to deployment_repository.dir, got absolute path %q", p)
+		return fmt.Errorf("must be relative to the repository, got absolute path %q", p)
 	}
 	if !filepath.IsLocal(p) {
-		return fmt.Errorf("must stay inside deployment_repository.dir, got %q", p)
+		return fmt.Errorf("must stay inside the repository, got %q", p)
 	}
 	return nil
 }

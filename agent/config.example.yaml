@@ -5,11 +5,7 @@
 helios_url: https://helios.example.internal   # reachable from the AET VPN
 token_file: /var/lib/helios-agent/token       # written at registration, mode 0600
 poll_interval: 5s
-
-deployment_repository:                         # local clone, set up by the operator
-  dir: /opt/artemis-ansible                    # separate from the application repositories
-  branch: main                                 # fetched and checked out (detached) before every job
-ansible_inventory: hosts                       # relative to deployment_repository.dir
+repositories_dir: /var/lib/helios-agent/repositories  # clones live here, one per repository (the default)
 
 # vault: optional. Without this section no Vault login happens and jobs run without VAULT_ADDR and
 # VAULT_TOKEN (the pilot runs this way). If present, every job gets a token.
@@ -19,12 +15,17 @@ vault:
   role_id_file: /etc/helios-agent/vault-role-id        # mode 0600
   secret_id_file: /etc/helios-agent/vault-secret-id    # mode 0600
 
-environments:                                  # the allow-list
+# The allow-list. The playbook (repository, branch and path) is set in Helios and sent with every
+# job; the agent runs it only if its repository is the one configured here for the environment.
+environments:
   artemis-test1.artemis.cit.tum.de:            # Docker Compose based; must equal the Helios environment name
+    repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
+    github_token_file: /etc/helios-agent/github-token  # optional, mode 0600; read access, only for private repositories
+    inventory: hosts                           # relative to the repository
     inventory_group: artemistest1              # passed to --limit
-    playbook: playbooks/helios-runner/artemis-tests-deploy.yml  # relative to the clone
     timeout: 20m
   staging1.artemis.cit.tum.de:                 # VM based (WAR on several nodes)
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
     inventory_group: artemis_staging1_nodes
-    playbook: playbooks/helios-runner/artemis-staging1-deploy.yml
     timeout: 30m

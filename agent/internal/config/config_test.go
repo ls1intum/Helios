@@ -12,22 +12,22 @@ const validYAML = `
 helios_url: https://helios.example.internal
 token_file: /var/lib/helios-agent/token
 poll_interval: 7s
-deployment_repository:
-  dir: /opt/artemis-ansible
-  branch: release
-ansible_inventory: hosts
+repositories_dir: /srv/helios-agent/repositories
 vault:
   address: https://vault.example
   role_id_file: /etc/helios-agent/vault-role-id
   secret_id_file: /etc/helios-agent/vault-secret-id
 environments:
   artemis-test1.artemis.cit.tum.de:
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
     inventory_group: artemistest1
-    playbook: playbooks/artemis-tests/artemis-tests.yml
     timeout: 20m
   staging1.artemis.cit.tum.de:
+    repository: LS1Intum/Artemis-Ansible
+    github_token_file: /etc/helios-agent/github-token
+    inventory: inventories/staging/hosts
     inventory_group: artemis_staging1_nodes
-    playbook: playbooks/artemis-staging1/nodes-version-update.yml
     timeout: 30m
 `
 
@@ -65,11 +65,8 @@ func TestLoad_validConfig(t *testing.T) {
 	if cfg.PollInterval != 7*time.Second {
 		t.Errorf("PollInterval = %v", cfg.PollInterval)
 	}
-	if cfg.DeploymentRepository.Dir != "/opt/artemis-ansible" || cfg.DeploymentRepository.Branch != "release" {
-		t.Errorf("DeploymentRepository = %+v", cfg.DeploymentRepository)
-	}
-	if cfg.AnsibleInventory != "hosts" {
-		t.Errorf("AnsibleInventory = %q", cfg.AnsibleInventory)
+	if cfg.RepositoriesDir != "/srv/helios-agent/repositories" {
+		t.Errorf("RepositoriesDir = %q", cfg.RepositoriesDir)
 	}
 	if cfg.Vault == nil || *cfg.Vault != (Vault{
 		Address:      "https://vault.example",
@@ -82,10 +79,17 @@ func TestLoad_validConfig(t *testing.T) {
 	if !ok {
 		t.Fatalf("environment missing: %+v", cfg.Environments)
 	}
-	if env.InventoryGroup != "artemis_staging1_nodes" ||
-		env.Playbook != "playbooks/artemis-staging1/nodes-version-update.yml" ||
-		env.Timeout != 30*time.Minute {
+	if env != (EnvConfig{
+		Repository:      "ls1intum/artemis-ansible", // lower-cased
+		Inventory:       "inventories/staging/hosts",
+		InventoryGroup:  "artemis_staging1_nodes",
+		Timeout:         30 * time.Minute,
+		GitHubTokenFile: "/etc/helios-agent/github-token",
+	}) {
 		t.Errorf("env = %+v", env)
+	}
+	if got := cfg.Environments["artemis-test1.artemis.cit.tum.de"].GitHubTokenFile; got != "" {
+		t.Errorf("GitHubTokenFile without the key = %q, want empty", got)
 	}
 }
 
@@ -99,48 +103,66 @@ func TestLoad_defaultsPollInterval(t *testing.T) {
 	}
 }
 
-func TestLoad_defaultsBranchToMain(t *testing.T) {
-	cfg, err := Load(writeConfig(t, strings.Replace(validYAML, "  branch: release\n", "", 1)))
+func TestLoad_defaultsRepositoriesDir(t *testing.T) {
+	cfg, err := Load(writeConfig(t, strings.Replace(validYAML, "repositories_dir: /srv/helios-agent/repositories\n", "", 1)))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.DeploymentRepository.Branch != "main" {
-		t.Fatalf("Branch = %q, want main", cfg.DeploymentRepository.Branch)
+	if cfg.RepositoriesDir != "/var/lib/helios-agent/repositories" {
+		t.Fatalf("RepositoriesDir = %q, want /var/lib/helios-agent/repositories", cfg.RepositoriesDir)
 	}
 }
 
-func TestLoad_makesRelativeRepoDirAbsolute(t *testing.T) {
-	cfg, err := Load(writeConfig(t, strings.Replace(validYAML, "dir: /opt/artemis-ansible", "dir: repo", 1)))
+func TestLoad_makesRelativeRepositoriesDirAbsolute(t *testing.T) {
+	cfg, err := Load(writeConfig(t, strings.Replace(validYAML,
+		"repositories_dir: /srv/helios-agent/repositories", "repositories_dir: repos", 1)))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !filepath.IsAbs(cfg.DeploymentRepository.Dir) {
-		t.Fatalf("Dir = %q, want absolute", cfg.DeploymentRepository.Dir)
+	if !filepath.IsAbs(cfg.RepositoriesDir) {
+		t.Fatalf("RepositoriesDir = %q, want absolute", cfg.RepositoriesDir)
 	}
 }
 
-func TestLoad_rejectsAbsolutePlaybook(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML,
-		"playbook: playbooks/artemis-tests/artemis-tests.yml",
-		"playbook: /etc/evil.yml", 1), "playbook")
+func TestLoad_requiresRepository(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "    repository: ls1intum/artemis-ansible\n", "", 1),
+		`environments["artemis-test1.artemis.cit.tum.de"].repository is required`)
 }
 
-func TestLoad_rejectsPlaybookEscapingRepo(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML,
-		"playbook: playbooks/artemis-tests/artemis-tests.yml",
-		"playbook: playbooks/../../outside.yml", 1), "playbook")
+func TestLoad_rejectsInvalidRepository(t *testing.T) {
+	for _, bad := range []string{"artemis-ansible", "a/b/c", "https://github.com/a/b", "../..", "./x", "a b/c"} {
+		mustFail(t, strings.Replace(validYAML, "repository: ls1intum/artemis-ansible", "repository: \""+bad+"\"", 1),
+			`environments["artemis-test1.artemis.cit.tum.de"].repository`)
+	}
 }
 
 func TestLoad_rejectsAbsoluteInventory(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML, "ansible_inventory: hosts", "ansible_inventory: /etc/hosts", 1), "ansible_inventory")
+	mustFail(t, strings.Replace(validYAML, "inventory: hosts", "inventory: /etc/hosts", 1), "inventory")
 }
 
 func TestLoad_rejectsInventoryEscapingRepo(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML, "ansible_inventory: hosts", "ansible_inventory: ../hosts", 1), "ansible_inventory")
+	mustFail(t, strings.Replace(validYAML, "inventory: hosts", "inventory: ../hosts", 1), "inventory")
+	mustFail(t, strings.Replace(validYAML, "inventory: hosts", "inventory: a/../../hosts", 1), "inventory")
 }
 
-func TestLoad_rejectsEmptyRepoDir(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML, "  dir: /opt/artemis-ansible\n", "", 1), "deployment_repository.dir")
+func TestLoad_requiresInventory(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "    inventory: hosts\n", "", 1),
+		`environments["artemis-test1.artemis.cit.tum.de"].inventory is required`)
+}
+
+func TestLoad_rejectsRelativeGitHubTokenFile(t *testing.T) {
+	mustFail(t, strings.Replace(validYAML, "github_token_file: /etc/helios-agent/github-token",
+		"github_token_file: github-token", 1), "github_token_file must be an absolute path")
+}
+
+func TestLoad_rejectsOldFormat(t *testing.T) {
+	old := strings.Replace(validYAML, "repositories_dir: /srv/helios-agent/repositories\n",
+		"deployment_repository:\n  dir: /opt/artemis-ansible\n  branch: main\nansible_inventory: hosts\n", 1)
+	mustFail(t, old, "deployment_repository was replaced by repositories_dir and per-environment repository")
+	mustFail(t, strings.Replace(validYAML, "repositories_dir: /srv/helios-agent/repositories\n", "ansible_inventory: hosts\n", 1),
+		"ansible_inventory was replaced by per-environment inventory")
+	mustFail(t, strings.Replace(validYAML, "    inventory: hosts\n", "    inventory: hosts\n    playbook: site.yml\n", 1),
+		"playbook is no longer configured on the agent")
 }
 
 func TestLoad_rejectsEmptyInventoryGroup(t *testing.T) {
@@ -211,7 +233,8 @@ func TestLoad_rejectsNonHTTPVaultAddress(t *testing.T) {
 
 func TestLoad_rejectsUnknownKeys(t *testing.T) {
 	mustFail(t, strings.Replace(validYAML, "poll_interval: 7s", "pol_interval: 7s", 1), "pol_interval")
-	mustFail(t, strings.Replace(validYAML, "  branch: release", "  brnach: release", 1), "brnach")
+	mustFail(t, strings.Replace(validYAML, "repositories_dir:", "repository_dir:", 1), "repository_dir")
+	mustFail(t, strings.Replace(validYAML, "    inventory: hosts", "    inventry: hosts", 1), "inventry")
 	mustFail(t, strings.Replace(validYAML, "    timeout: 20m", "    timeout: 20m\n    timout: 5m", 1), "timout")
 	mustFail(t, strings.Replace(validYAML, "  address: https://vault.example", "  address: https://vault.example\n  token: x", 1), "token")
 }
@@ -226,11 +249,6 @@ func TestLoad_shippedExampleIsValid(t *testing.T) {
 	}
 }
 
-func TestLoad_rejectsBranchWithMetacharacters(t *testing.T) {
-	mustFail(t, strings.Replace(validYAML, "branch: release", `branch: "main; touch x"`, 1), "deployment_repository.branch")
-	mustFail(t, strings.Replace(validYAML, "branch: release", "branch: -x", 1), "deployment_repository.branch")
-}
-
 func TestLoad_requiresHTTPSExceptForLoopback(t *testing.T) {
 	for _, bad := range []string{"http://helios.example.internal", "http://10.0.0.5:8080", "ftp://helios.example.internal"} {
 		mustFail(t, strings.Replace(validYAML, "helios_url: https://helios.example.internal", "helios_url: "+bad, 1), "helios_url")
@@ -243,6 +261,77 @@ func TestLoad_requiresHTTPSExceptForLoopback(t *testing.T) {
 		yaml = strings.Replace(yaml, "address: https://vault.example", "address: "+ok, 1)
 		if _, err := Load(writeConfig(t, yaml)); err != nil {
 			t.Fatalf("loopback http URL %q rejected: %v", ok, err)
+		}
+	}
+}
+
+func TestValidRepository(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"ls1intum/artemis-ansible", true},
+		{"LS1Intum/Artemis-Ansible", true},
+		{"a_b.c/d-e.f", true},
+		{"", false},
+		{"artemis-ansible", false},
+		{"a/b/c", false},
+		{"/a/b", false},
+		{"a/", false},
+		{"https://github.com/a/b", false},
+		{"a b/c", false},
+		{"a/b;id", false},
+		{"../..", false}, // would leave repositories_dir
+		{"./x", false},
+	} {
+		if got := ValidRepository(tc.in); got != tc.want {
+			t.Errorf("ValidRepository(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestValidBranch(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"main", true},
+		{"feature/helios-runner-wrappers", true},
+		{"release-1.2_x", true},
+		{"", false},
+		{"-x", false},
+		{"/x", false},
+		{"a..b", false},
+		{"main; touch x", false},
+		{"a b", false},
+		{"main\nfoo", false},
+		{"$(id)", false},
+	} {
+		if got := ValidBranch(tc.in); got != tc.want {
+			t.Errorf("ValidBranch(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestValidPlaybookPath(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"playbooks/helios-runner/artemis-tests-deploy.yml", true},
+		{"site.yaml", true},
+		{"a..b.yml", true}, // ".." only matters as a whole segment
+		{"", false},
+		{"/etc/x.yml", false},
+		{"../x.yml", false},
+		{"a/../x.yml", false},
+		{"-x.yml", false},
+		{"x.txt", false},
+		{"x.yml.txt", false},
+		{"a b.yml", false},
+	} {
+		if got := ValidPlaybookPath(tc.in); got != tc.want {
+			t.Errorf("ValidPlaybookPath(%q) = %v, want %v", tc.in, got, tc.want)
 		}
 	}
 }
