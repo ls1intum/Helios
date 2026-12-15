@@ -124,7 +124,7 @@ public class GitRepoSettingsServiceTest {
         .thenReturn(Optional.of(gitRepoSettings));
     when(gitRepoRepository.save(any(GitRepoSettings.class))).thenReturn(gitRepoSettings);
 
-    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, 60L);
+    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, 60L, null, null, null);
 
     Optional<GitRepoSettingsDto> result =
         gitRepoSettingsService.updateGitRepoSettings(1L, updateDto);
@@ -145,7 +145,7 @@ public class GitRepoSettingsServiceTest {
     when(gitRepoRepository.save(any(GitRepoSettings.class)))
         .thenAnswer(invocation -> invocation.getArgument(0));
 
-    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(null, 120L, 60L);
+    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(null, 120L, 60L, null, null, null);
 
     Optional<GitRepoSettingsDto> result =
         gitRepoSettingsService.updateGitRepoSettings(1L, updateDto);
@@ -160,7 +160,7 @@ public class GitRepoSettingsServiceTest {
   public void testUpdateGitRepoSettingsNotFound() {
     when(gitRepoRepository.findByRepositoryRepositoryId(1L)).thenReturn(Optional.empty());
 
-    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, 60L);
+    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, 60L, null, null, null);
 
     assertThrows(
         IllegalArgumentException.class,
@@ -176,7 +176,7 @@ public class GitRepoSettingsServiceTest {
     when(gitRepoRepository.save(any(GitRepoSettings.class))).thenReturn(gitRepoSettings);
 
     // Only update lockExpirationThreshold
-    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, null);
+    GitRepoSettingsDto updateDto = new GitRepoSettingsDto(1L, 120L, null, null, null, null);
 
     Optional<GitRepoSettingsDto> result =
         gitRepoSettingsService.updateGitRepoSettings(1L, updateDto);

@@ -18,7 +18,9 @@ import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettings;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsDto;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsService;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentDurationEstimate;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
@@ -68,6 +70,7 @@ public class EnvironmentService {
   private final HeliosDeploymentRepository heliosDeploymentRepository;
   private final DeploymentRepository deploymentRepository;
   @Lazy private final GitRepoSettingsService gitRepoSettingsService;
+  private final GitRepoSettingsRepository gitRepoSettingsRepository;
   private final WorkflowRepository workflowRepository;
   private final WorkflowRunRepository workflowRunRepository;
   private final ProtectionRuleRepository protectionRuleRepository;
@@ -88,7 +91,28 @@ public class EnvironmentService {
                     LatestDeploymentUnion.none(),
                     Optional.empty(),
                     null,
-                    agentOnline(environment)));
+                    agentOnline(environment),
+                    projectDefaultPlaybook(environment)));
+  }
+
+  /**
+   * The playbook a Helios Runner deployment of this environment runs: the environment's override
+   * if set, else the project default, else none.
+   */
+  public Optional<PlaybookLocation> effectivePlaybook(Environment environment) {
+    return environment.getPlaybookOverride().or(() -> projectDefaultPlaybook(environment));
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Environment environment) {
+    return environment.getRepository() == null
+        ? Optional.empty()
+        : projectDefaultPlaybook(environment.getRepository().getRepositoryId());
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Long repositoryId) {
+    return gitRepoSettingsRepository
+        .findByRepositoryRepositoryId(repositoryId)
+        .flatMap(GitRepoSettings::getPlaybookDefault);
   }
 
   /** Whether the agent of an AGENT environment is online; null for other methods. */
@@ -124,6 +148,7 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository.findByRepositoryRepositoryIdOrderByNameAsc(repositoryId).stream()
         .map(
             environment -> {
@@ -131,7 +156,7 @@ public class EnvironmentService {
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
                   environment, latest, environment.getLatestStatus(), estimate,
-                  agentOnline(environment));
+                  agentOnline(environment), projectDefault);
             })
         .collect(Collectors.toList());
   }
@@ -141,6 +166,7 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository
         .findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(repositoryId)
         .stream()
@@ -150,7 +176,7 @@ public class EnvironmentService {
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
                   environment, latest, environment.getLatestStatus(), estimate,
-                  agentOnline(environment));
+                  agentOnline(environment), projectDefault);
             })
         .collect(Collectors.toList());
   }
@@ -641,6 +667,7 @@ public class EnvironmentService {
                 rejectMethodChangeWhileDeploymentActive(environment);
                 environment.setDeploymentMethod(environmentDto.deploymentMethod());
               }
+              updatePlaybookOverride(environment, environmentDto.playbookOverride());
               updateRequiredPreDeploymentWorkflows(environment, environmentDto);
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());
@@ -650,8 +677,33 @@ public class EnvironmentService {
               }
 
               environmentRepository.save(environment);
-              return EnvironmentDto.fromEnvironment(environment);
+              return EnvironmentDto.fromEnvironment(
+                  environment,
+                  LatestDeploymentUnion.none(),
+                  Optional.empty(),
+                  null,
+                  null,
+                  projectDefaultPlaybook(environment));
             });
+  }
+
+  /**
+   * Applies the playbook override of an update: null (or all fields null) leaves it unchanged, all
+   * fields empty clear it, otherwise all three are validated and replace it together.
+   */
+  private void updatePlaybookOverride(
+      Environment environment, EnvironmentDto.PlaybookLocationDto override) {
+    if (override == null
+        || (override.repository() == null
+            && override.branch() == null
+            && override.path() == null)) {
+      return;
+    }
+    Optional<PlaybookLocation> playbook =
+        PlaybookLocation.of(override.repository(), override.branch(), override.path());
+    environment.setPlaybookRepository(playbook.map(PlaybookLocation::repository).orElse(null));
+    environment.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
+    environment.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
   }
 
   private void updateRequiredPreDeploymentWorkflows(

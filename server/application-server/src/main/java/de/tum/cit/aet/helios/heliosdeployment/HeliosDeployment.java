@@ -142,6 +142,16 @@ public class HeliosDeployment {
   @Column(name = "deployment_method", nullable = false, length = 20)
   private Environment.DeploymentMethod deploymentMethod = Environment.DeploymentMethod.GITHUB;
 
+  // Effective playbook location of the environment, snapshotted when the deployment is created.
+  @Column(name = "playbook_repository", length = 200)
+  private String playbookRepository;
+
+  @Column(name = "playbook_branch")
+  private String playbookBranch;
+
+  @Column(name = "playbook_path", length = 500)
+  private String playbookPath;
+
   /** Whether this deployment is executed by a Helios Runner agent. */
   public boolean isAgentDeployment() {
     return deploymentMethod == Environment.DeploymentMethod.AGENT;

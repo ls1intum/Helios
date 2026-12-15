@@ -50,7 +50,22 @@ public record EnvironmentDto(
     OffsetDateTime lockWillExpireAt,
     OffsetDateTime lockReservationWillExpireAt,
     Environment.DeploymentMethod deploymentMethod,
-    Boolean agentOnline) {
+    Boolean agentOnline,
+    PlaybookLocationDto playbookOverride,
+    PlaybookLocationDto effectivePlaybook,
+    Boolean effectivePlaybookIsDefault) {
+
+  /**
+   * A Helios Runner playbook location. On update, {@code htmlUrl} is ignored; null leaves the
+   * override unchanged and all three fields empty clear it.
+   */
+  public static record PlaybookLocationDto(
+      String repository, String branch, String path, String htmlUrl) {
+    public static PlaybookLocationDto fromPlaybookLocation(PlaybookLocation location) {
+      return new PlaybookLocationDto(
+          location.repository(), location.branch(), location.path(), location.htmlUrl());
+    }
+  }
 
   public static record EnvironmentStatusDto(
       @NonNull Long id,
@@ -175,12 +190,31 @@ public record EnvironmentDto(
       Optional<EnvironmentStatus> latestStatus,
       DeploymentDurationEstimate estimate,
       Boolean agentOnline) {
+    return fromEnvironment(
+        environment, latestUnion, latestStatus, estimate, agentOnline, Optional.empty());
+  }
+
+  /**
+   * Like above, with the project default playbook location. Without it (the overloads above), the
+   * effective playbook is only the environment's override.
+   */
+  public static EnvironmentDto fromEnvironment(
+      Environment environment,
+      LatestDeploymentUnion latestUnion,
+      Optional<EnvironmentStatus> latestStatus,
+      DeploymentDurationEstimate estimate,
+      Boolean agentOnline,
+      Optional<PlaybookLocation> projectDefaultPlaybook) {
     // If union is null or none(), we won't have a 'latestDeployment'
     EnvironmentDeployment envDeployment = null;
     if (latestUnion != null && !latestUnion.isNone()) {
       envDeployment =
           EnvironmentDeployment.fromUnion(latestUnion, estimate);
     }
+
+    Optional<PlaybookLocation> playbookOverride = environment.getPlaybookOverride();
+    Optional<PlaybookLocation> effectivePlaybook =
+        playbookOverride.or(() -> projectDefaultPlaybook);
 
     return new EnvironmentDto(
         RepositoryInfoDto.fromRepository(environment.getRepository()),
@@ -217,7 +251,10 @@ public record EnvironmentDto(
         environment.getLockWillExpireAt(),
         environment.getLockReservationExpiresAt(),
         environment.getDeploymentMethod(),
-        agentOnline);
+        agentOnline,
+        playbookOverride.map(PlaybookLocationDto::fromPlaybookLocation).orElse(null),
+        effectivePlaybook.map(PlaybookLocationDto::fromPlaybookLocation).orElse(null),
+        effectivePlaybook.isPresent() ? playbookOverride.isEmpty() : null);
   }
 
   /** Overload if you just want to create an EnvironmentDto with no "latestDeployment" info. */

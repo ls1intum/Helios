@@ -167,6 +167,24 @@ public class Environment extends RepositoryFilterEntity {
     AGENT
   }
 
+  // Helios Runner playbook override (all set or all null); when null the project default applies.
+  @Column(name = "playbook_repository", length = 200)
+  private String playbookRepository;
+
+  @Column(name = "playbook_branch")
+  private String playbookBranch;
+
+  @Column(name = "playbook_path", length = 500)
+  private String playbookPath;
+
+  /** The playbook override of this environment, if set. */
+  public Optional<PlaybookLocation> getPlaybookOverride() {
+    if (playbookRepository == null || playbookBranch == null || playbookPath == null) {
+      return Optional.empty();
+    }
+    return Optional.of(new PlaybookLocation(playbookRepository, playbookBranch, playbookPath));
+  }
+
   @ManyToOne(fetch = FetchType.EAGER)
   @JoinColumn(name = "deployment_workflow_id")
   private Workflow deploymentWorkflow;

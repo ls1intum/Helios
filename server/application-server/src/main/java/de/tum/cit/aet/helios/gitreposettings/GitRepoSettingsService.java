@@ -1,6 +1,7 @@
 package de.tum.cit.aet.helios.gitreposettings;
 
 import de.tum.cit.aet.helios.environment.EnvironmentService;
+import de.tum.cit.aet.helios.environment.PlaybookLocation;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import java.util.Optional;
@@ -94,6 +95,21 @@ public class GitRepoSettingsService {
     }
     if (gitRepoSettingsDto.lockReservationThreshold() != null) {
       gitRepoSettings.setLockReservationThreshold(gitRepoSettingsDto.lockReservationThreshold());
+    }
+    // Playbook default: all three keys omitted leaves it unchanged; otherwise the three fields
+    // replace it together (all empty clears it).
+    if (gitRepoSettingsDto.playbookRepository() != null
+        || gitRepoSettingsDto.playbookBranch() != null
+        || gitRepoSettingsDto.playbookPath() != null) {
+      Optional<PlaybookLocation> playbook =
+          PlaybookLocation.of(
+              gitRepoSettingsDto.playbookRepository(),
+              gitRepoSettingsDto.playbookBranch(),
+              gitRepoSettingsDto.playbookPath());
+      gitRepoSettings.setPlaybookRepository(
+          playbook.map(PlaybookLocation::repository).orElse(null));
+      gitRepoSettings.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
+      gitRepoSettings.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
     }
     gitRepoRepository.save(gitRepoSettings);
 

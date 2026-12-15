@@ -12,6 +12,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 /**
  * Guards the write-on-GET fix: {@code GET /api/settings/{id}/settings} must be a pure read. For a
@@ -70,6 +71,71 @@ class GitRepoSettingsIT extends HeliosIntegrationTest {
 
     // Save on a repo whose settings row was never created must create it (previously a 400).
     assertSettingsRowCount(jdbc, 1);
+  }
+
+  @Test
+  void shouldStoreProjectDefaultPlaybook() throws Exception {
+    mockMvc
+        .perform(
+            putSettings(
+                "ROLE_MAINTAINER",
+                "{\"playbookRepository\":\"ls1intum/artemis-ansible\","
+                    + "\"playbookBranch\":\"feature/helios-runner-wrappers\","
+                    + "\"playbookPath\":\"playbooks/deploy.yml\"}"))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(get("/api/settings/{id}/settings", REPO))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.playbookRepository").value("ls1intum/artemis-ansible"))
+        .andExpect(jsonPath("$.playbookBranch").value("feature/helios-runner-wrappers"))
+        .andExpect(jsonPath("$.playbookPath").value("playbooks/deploy.yml"));
+
+    // A request without the playbook keys leaves the default unchanged; all-empty clears it.
+    mockMvc
+        .perform(putSettings("ROLE_MAINTAINER", "{\"lockExpirationThreshold\":120}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.playbookRepository").value("ls1intum/artemis-ansible"));
+    mockMvc
+        .perform(
+            putSettings(
+                "ROLE_MAINTAINER",
+                "{\"playbookRepository\":\"\",\"playbookBranch\":\"\","
+                    + "\"playbookPath\":\"\"}"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.playbookRepository").doesNotExist());
+  }
+
+  @Test
+  void shouldRejectPartialProjectDefault() throws Exception {
+    mockMvc
+        .perform(
+            putSettings(
+                "ROLE_MAINTAINER", "{\"playbookRepository\":\"ls1intum/artemis-ansible\"}"))
+        .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void shouldRefuseProjectDefaultFromNonMaintainer() throws Exception {
+    mockMvc
+        .perform(
+            putSettings(
+                "ROLE_WRITE",
+                "{\"playbookRepository\":\"ls1intum/artemis-ansible\","
+                    + "\"playbookBranch\":\"main\",\"playbookPath\":\"deploy.yml\"}"))
+        .andExpect(status().isForbidden());
+    assertSettingsRowCount(new JdbcTemplate(dataSource), 0);
+  }
+
+  private MockHttpServletRequestBuilder putSettings(String role, String body) {
+    return put("/api/settings/{id}/settings", REPO)
+        .with(
+            SecurityMockMvcRequestPostProcessors.jwt()
+                .authorities(new SimpleGrantedAuthority(role)))
+        .with(SecurityMockMvcRequestPostProcessors.csrf())
+        .header(X_REPOSITORY_ID, String.valueOf(REPO))
+        .contentType(MediaType.APPLICATION_JSON)
+        .content(body);
   }
 
   private static void assertSettingsRowCount(JdbcTemplate jdbc, int expected) {
