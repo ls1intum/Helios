@@ -1958,17 +1958,6 @@ components:
       required:
       - id
       - name
-    PlaybookLocationDto:
-      type: object
-      properties:
-        repository:
-          type: string
-        branch:
-          type: string
-        path:
-          type: string
-        htmlUrl:
-          type: string
     EnvironmentStatusDto:
       type: object
       properties:
@@ -2010,6 +1999,17 @@ components:
       - httpStatusCode
       - id
       - success
+    PlaybookLocationDto:
+      type: object
+      properties:
+        repository:
+          type: string
+        branch:
+          type: string
+        path:
+          type: string
+        htmlUrl:
+          type: string
     RepositoryInfoDto:
       type: object
       properties:

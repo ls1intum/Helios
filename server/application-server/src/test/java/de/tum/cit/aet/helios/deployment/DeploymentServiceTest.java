@@ -446,6 +446,8 @@ public class DeploymentServiceTest {
     assertEquals("ls1intum/ansible", captor.getValue().getPlaybookRepository());
     assertEquals("main", captor.getValue().getPlaybookBranch());
     assertEquals("p.yml", captor.getValue().getPlaybookPath());
+    // resolved once, so the snapshot is the location that was validated
+    verify(environmentService, times(1)).effectivePlaybook(environment);
   }
 
   @Test

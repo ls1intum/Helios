@@ -346,24 +346,6 @@ export const EnvironmentDtoSchema = {
   required: ['id', 'name'],
 } as const;
 
-export const PlaybookLocationDtoSchema = {
-  type: 'object',
-  properties: {
-    repository: {
-      type: 'string',
-    },
-    branch: {
-      type: 'string',
-    },
-    path: {
-      type: 'string',
-    },
-    htmlUrl: {
-      type: 'string',
-    },
-  },
-} as const;
-
 export const EnvironmentStatusDtoSchema = {
   type: 'object',
   properties: {
@@ -396,6 +378,24 @@ export const EnvironmentStatusDtoSchema = {
     },
   },
   required: ['checkType', 'checkedAt', 'httpStatusCode', 'id', 'success'],
+} as const;
+
+export const PlaybookLocationDtoSchema = {
+  type: 'object',
+  properties: {
+    repository: {
+      type: 'string',
+    },
+    branch: {
+      type: 'string',
+    },
+    path: {
+      type: 'string',
+    },
+    htmlUrl: {
+      type: 'string',
+    },
+  },
 } as const;
 
 export const RepositoryInfoDtoSchema = {

@@ -108,13 +108,6 @@ export type EnvironmentDto = {
   effectivePlaybookIsDefault?: boolean;
 };
 
-export type PlaybookLocationDto = {
-  repository?: string;
-  branch?: string;
-  path?: string;
-  htmlUrl?: string;
-};
-
 export type EnvironmentStatusDto = {
   id: number;
   success: boolean;
@@ -125,6 +118,13 @@ export type EnvironmentStatusDto = {
   metadata?: {
     [key: string]: unknown;
   };
+};
+
+export type PlaybookLocationDto = {
+  repository?: string;
+  branch?: string;
+  path?: string;
+  htmlUrl?: string;
 };
 
 export type RepositoryInfoDto = {

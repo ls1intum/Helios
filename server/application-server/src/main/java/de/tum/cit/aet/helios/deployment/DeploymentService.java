@@ -15,6 +15,7 @@ import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistoryRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
+import de.tum.cit.aet.helios.environment.PlaybookLocation;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
@@ -130,15 +131,15 @@ public class DeploymentService {
     validateDeployRequest(deployRequest);
     Environment environment = loadEnvironmentWithDeployPermission(deployRequest.environmentId());
     boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
-    Optional<EnvironmentService.ReviewerResolution> agentReviewers = Optional.empty();
+    AgentDeployPlan agentPlan = null;
     if (agentMethod) {
       // Refuse before locking so a rejected request never leaves the environment locked.
-      agentReviewers = validateAgentDeployRequest(environment, deployRequest);
+      agentPlan = validateAgentDeployRequest(environment, deployRequest);
     }
 
     environment = lockEnvironment(environment);
     if (agentMethod) {
-      queueAgentDeployment(environment, deployRequest, agentReviewers);
+      queueAgentDeployment(environment, deployRequest, agentPlan);
       return;
     }
     Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
@@ -156,7 +157,11 @@ public class DeploymentService {
 
     HeliosDeployment heliosDeployment =
         createHeliosDeployment(
-            environment, deployRequest, optionalPullRequest, HeliosDeployment.Status.WAITING);
+            environment,
+            deployRequest,
+            optionalPullRequest,
+            HeliosDeployment.Status.WAITING,
+            null);
     Map<String, Object> workflowParams = createWorkflowParams(deployRequest, environment);
 
     dispatchWorkflow(
@@ -190,7 +195,14 @@ public class DeploymentService {
         .orElseThrow(() -> new DeploymentException("Environment not found"));
   }
 
-  private Optional<EnvironmentService.ReviewerResolution> validateAgentDeployRequest(
+  /**
+   * What validation of an agent deploy resolved: the reviewers and the playbook location, which
+   * is resolved once so the snapshot is exactly the location that was checked.
+   */
+  private record AgentDeployPlan(
+      Optional<EnvironmentService.ReviewerResolution> reviewers, PlaybookLocation playbook) {}
+
+  private AgentDeployPlan validateAgentDeployRequest(
       Environment environment, DeployRequest deployRequest) {
     boolean hasEnabledAgent =
         agentRepository.findByEnvironmentId(environment.getId()).stream()
@@ -203,12 +215,15 @@ public class DeploymentService {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
     }
-    if (environmentService.effectivePlaybook(environment).isEmpty()) {
-      throw new ResponseStatusException(
-          HttpStatus.CONFLICT,
-          "No Ansible playbook is configured for this environment. Set one in Setup Helios "
-              + "Runner or on the environment.");
-    }
+    PlaybookLocation playbook =
+        environmentService
+            .effectivePlaybook(environment)
+            .orElseThrow(
+                () ->
+                    new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "No Ansible playbook is configured for this environment. Set one in "
+                            + "Setup Helios Runner or on the environment."));
     // Approvals for agent deployments are recorded in Helios, so each reviewer needs a row.
     // Team-only rules cannot be expanded to members yet, so they are refused up front. So is a
     // rule that would leave nobody able to approve (the only reviewer is the creator and
@@ -234,13 +249,14 @@ public class DeploymentService {
                 + "reviewer.");
       }
     }
-    return reviewers;
+    return new AgentDeployPlan(reviewers, playbook);
   }
 
   private void queueAgentDeployment(
       Environment environment,
       DeployRequest deployRequest,
-      Optional<EnvironmentService.ReviewerResolution> reviewers) {
+      AgentDeployPlan plan) {
+    Optional<EnvironmentService.ReviewerResolution> reviewers = plan.reviewers();
     Optional<PullRequest> optionalPullRequest =
         pullRequestRepository.findOpenPrByBranchNameOrSha(
             RepositoryContext.getRepositoryId(),
@@ -251,7 +267,8 @@ public class DeploymentService {
     HeliosDeployment.Status initialStatus =
         reviewers.isPresent() ? HeliosDeployment.Status.WAITING : HeliosDeployment.Status.QUEUED;
     HeliosDeployment created =
-        createHeliosDeployment(environment, deployRequest, optionalPullRequest, initialStatus);
+        createHeliosDeployment(
+            environment, deployRequest, optionalPullRequest, initialStatus, plan.playbook());
     reviewers.ifPresent(resolution -> createPendingApprovals(created, resolution));
     environmentService.markStatusAsChanged(environment);
   }
@@ -293,22 +310,18 @@ public class DeploymentService {
       Environment environment,
       DeployRequest deployRequest,
       Optional<PullRequest> optionalPullRequest,
-      HeliosDeployment.Status initialStatus) {
+      HeliosDeployment.Status initialStatus,
+      PlaybookLocation playbook) {
     HeliosDeployment heliosDeployment = new HeliosDeployment();
     heliosDeployment.setEnvironment(environment);
     heliosDeployment.setUser(authService.getUserId());
     heliosDeployment.setStatus(initialStatus);
     heliosDeployment.setDeploymentMethod(environment.getDeploymentMethod());
-    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+    if (playbook != null) {
       // Snapshot: a later change of the override or project default leaves this job unchanged.
-      environmentService
-          .effectivePlaybook(environment)
-          .ifPresent(
-              playbook -> {
-                heliosDeployment.setPlaybookRepository(playbook.repository());
-                heliosDeployment.setPlaybookBranch(playbook.branch());
-                heliosDeployment.setPlaybookPath(playbook.path());
-              });
+      heliosDeployment.setPlaybookRepository(playbook.repository());
+      heliosDeployment.setPlaybookBranch(playbook.branch());
+      heliosDeployment.setPlaybookPath(playbook.path());
     }
     // An agent deployment runs no workflow, so it records the requested branch.
     heliosDeployment.setBranchName(
