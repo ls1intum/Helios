@@ -2,7 +2,7 @@
 
 The deployment agent for the **Helios Runner** deployment method. It runs inside the private
 network, polls Helios for deployment jobs, validates each job against its local allow-list
-(`environments` in `config.yaml`), brings its clone of the deployment repository up to date, obtains
+(`environments` in `config.yaml`), validates the playbook location sent with the job (repository, branch, path) against the repository configured for the environment, brings its clone of that playbook repository up to date, obtains
 a short-lived Vault token (AppRole, optional: without a `vault` section no token is requested), runs
 `ansible-playbook` without a shell with the token (if any) only in its process environment, streams the output to Helios, revokes the token and reports
 `DEPLOYMENT_SUCCESS`, `FAILED` or `CANCELLED`.
@@ -19,8 +19,8 @@ Installation, configuration and operation are described in the operator guide
 | Path | Purpose |
 |---|---|
 | `cmd/helios-agent` | Start-up, registration on first run, signal handling |
-| `internal/config` | Load and validate `config.yaml` (unknown keys rejected, all paths stay inside the clone) |
-| `internal/playbooks` | Update the deployment repository clone with `git` (fetch, detached checkout, revision) |
+| `internal/config` | Load and validate `config.yaml` (unknown keys rejected, old keys rejected with a migration message, all paths stay inside the clone) |
+| `internal/playbooks` | Clone or update the playbook repository under `repositories_dir/<owner>/<name>` with `git` (fetch, checkout of `origin/<branch>`, revision) |
 | `internal/vault` | AppRole login and `revoke-self` against Vault (standard library only) |
 | `internal/api` | HTTP client for `/api/agent/**` |
 | `internal/runner` | Run `ansible-playbook` in its own process group, stream output, timeout/cancel; bounded log buffer |

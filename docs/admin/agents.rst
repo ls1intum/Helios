@@ -8,7 +8,7 @@ Deployment Agents (Helios Runner)
 
 This guide is for administrators who set up deployment agents and run the pilot.
 It explains how the **Helios Runner** deployment method works, what you have to prepare
-(deployment repository, AET Vault, Keycloak), how to create and install an agent, and how to roll
+(playbook repository, AET Vault, Keycloak), how to create and install an agent, and how to roll
 the method out environment by environment.
 
 For the design background see the System Design and Requirements documents in
@@ -30,7 +30,7 @@ environment's edit form:
        gateway. Nothing changes for these environments.
    * - **Helios Runner**
      - The deployment becomes a job in a queue inside Helios. An **agent** inside the AET VPN picks
-       it up, updates its clone of the **deployment repository**, optionally obtains a short-lived Vault token,
+       it up, updates its clone of the **playbook repository**, optionally obtains a short-lived Vault token,
        runs the environment's Ansible playbook over SSH and reports status and log back to Helios.
 
 Both methods exist side by side. Each environment switches on its own and can be switched back with
@@ -44,14 +44,26 @@ How a deployment with Helios Runner works:
 #. The deployment is ``WAITING`` (reviewers required) or ``QUEUED``. Approvals happen in Helios.
 #. The agent polls Helios every 5 seconds, claims the oldest queued job of its environments (exactly
    one agent gets a job), and validates it against its local ``config.yaml``.
-#. The agent updates the deployment repository, logs in to Vault (only if a ``vault`` section is
-   configured), runs the playbook with the deployment repository as working directory, streams the
+#. The agent checks that the playbook repository sent with the job is the one configured for the
+   environment, clones or updates it, logs in to Vault (only if a ``vault`` section is
+   configured), runs the playbook with that clone as working directory, streams the
    output to Helios and reports ``DEPLOYMENT_SUCCESS``, ``FAILED`` or ``CANCELLED``. A Vault token is
    revoked after every run.
 
-A job only carries parameters (environment name and commit SHA). The agent's local configuration is
-the **allow-list** of what can run, so a compromised Helios can only start playbooks that the owner of
-the agent approved.
+A job carries the environment name, the commit SHA and the **playbook location** (repository,
+branch and path), which is set in Helios: a project default (*Setup Helios Runner*, playbook guide) that an
+environment can override on its edit page. Helios copies the location into the deployment when it
+is started, so later changes affect only new deployments. A deployment to a Helios Runner
+environment without a playbook location is refused. The agent's local configuration is the
+**allow-list**: it names one repository per environment, and a job whose repository differs is
+rejected. A compromised Helios can therefore choose a branch and a path inside the approved
+repository, but cannot make the agent run anything from another repository.
+
+.. note::
+
+   Revisit with Prof. Krusche whether the agent should restrict the branch or path as well, or
+   accept any repository (the alternatives to the current repository allow-list are described in the
+   design document ``docs/superpowers/specs/2026-12-16-helios-runner-playbook-setup-design.md``).
 
 Network
 -------
@@ -69,7 +81,7 @@ Network
    * - **Internet**
      - No inbound access, with one exception: the **GitHub webhook endpoint** (``POST /github``),
        which GitHub calls and which verifies GitHub's signature. Outbound only: Helios to GitHub,
-       Keycloak to the TUM identity provider, agent hosts to GitHub (deployment repository,
+       Keycloak to the TUM identity provider, agent hosts to GitHub (playbook repository,
        artifacts).
 
 Agents open **no port**: they only make outbound HTTPS calls to Helios (pull model).
@@ -91,7 +103,7 @@ Prerequisites
 
 Before you create the first agent, make sure you have:
 
-- a **deployment repository** (see below),
+- a **playbook repository** (see below),
 - optionally an **AppRole** in AET Vault for each agent, created by a Vault policy administrator
   (only if the playbooks read secrets from Vault, see :ref:`agents-vault`),
 - a Linux host in the AET VPN for the agent, with ``git`` and Ansible installed (see
@@ -99,26 +111,27 @@ Before you create the first agent, make sure you have:
 - repository admin permission in Helios,
 - for production use: the TUM identity provider in Keycloak (see :ref:`agents-tum`).
 
-Deployment repository
-~~~~~~~~~~~~~~~~~~~~~
+Playbook repository
+~~~~~~~~~~~~~~~~~~~~
 
-The Ansible playbooks and the inventory live in a **deployment repository** that is separate from
+The Ansible playbooks and the inventory live in a **playbook repository** that is separate from
 every application repository (for Artemis this is the existing ``artemis-ansible`` repository).
 This way, developers who can push to an application cannot change how it is deployed.
 
-- The agent host keeps a local clone (``deployment_repository.dir``). Before **every** job the agent
-  runs ``git fetch --prune origin`` and ``git checkout --force --detach origin/<branch>`` in the
-  clone and writes the revision to the job log (``deployment repository at <revision>``). Local
-  changes in the clone are discarded. If this fails (or takes longer than five minutes), the job
-  ends as ``FAILED`` and nothing is executed.
-- Clone it with a **read-only deploy key**, one key per agent host, or, if the repository is public,
-  via plain HTTPS without any key (the pilot clones ``https://github.com/ls1intum/artemis-ansible.git``).
-  The agent only needs read access and never handles the credential: ``git`` runs as the agent's user with terminal prompts disabled,
-  so a key must work without interaction (no passphrase prompt, GitHub's host key already in
-  ``known_hosts``).
-- Protect the configured branch with **branch protection and mandatory review**. Whoever can write
-  to this branch can change what is executed on the environments of the agent.
-- ``git`` must be installed on the agent host. The clone must exist before the first start.
+- The agent manages the clone itself. It keeps one clone per repository below ``repositories_dir``
+  (``<repositories_dir>/<owner>/<name>``) and creates it on first use, so there is nothing to set up
+  by hand. Before **every** job it runs ``git fetch --prune origin`` and
+  ``git checkout --force --detach origin/<branch>`` for the branch sent with the job and writes the
+  revision to the job log. Local changes in the clone are discarded. If this fails (or takes
+  longer than five minutes), the job ends as ``FAILED`` and nothing is executed.
+- A **public** repository needs no credential. For a **private** repository set ```github_token_file```
+  of the environment to a file with a GitHub token that has read access to the repository (mode
+  ``0600``, owned by the agent's user). The agent hands the token to ``git`` for that call only; it
+  is not written to the clone's configuration or to the log.
+- Protect the branches that can be deployed with **branch protection and mandatory review**. Whoever
+  can write to such a branch can change what is executed on the environments of the agent.
+- ``git`` must be installed on the agent host and ``repositories_dir`` must be writable by the
+  agent's user.
 - The repository's ``ansible.cfg`` applies, because Ansible runs with the clone as working directory.
 
 Creating an agent and enrolling it
@@ -239,10 +252,7 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    token_file: /var/lib/helios-agent/token       # written at registration, mode 0600
    poll_interval: 5s
 
-   deployment_repository:                         # local clone, set up by the operator
-     dir: /opt/artemis-ansible                    # separate from the application repositories
-     branch: main                                 # brought up to date before every job
-   ansible_inventory: hosts                       # relative to deployment_repository.dir
+   repositories_dir: /var/lib/helios-agent/repositories  # clones live here, one per repository (the default)
 
    # vault: optional. Without this section no Vault login happens and jobs run without VAULT_ADDR and
    # VAULT_TOKEN (the pilot runs this way). If present, every job gets a token.
@@ -251,14 +261,19 @@ An annotated example is shipped as ``agent/config.example.yaml``:
      role_id_file: /etc/helios-agent/vault-role-id        # mode 0600
      secret_id_file: /etc/helios-agent/vault-secret-id    # mode 0600
 
-   environments:                                  # the allow-list
+   # The allow-list. The playbook (repository, branch and path) is set in Helios and sent with every
+   # job; the agent runs it only if its repository is the one configured here for the environment.
+   environments:
      artemis-test1.artemis.cit.tum.de:            # must equal the Helios environment name
+       repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
+       github_token_file: /etc/helios-agent/github-token  # optional, mode 0600; only for private repositories
+       inventory: hosts                           # relative to the repository
        inventory_group: artemistest1              # passed to --limit
-       playbook: playbooks/helios-runner/artemis-tests-deploy.yml  # relative to the clone
        timeout: 20m
      staging1.artemis.cit.tum.de:
+       repository: ls1intum/artemis-ansible
+       inventory: hosts
        inventory_group: artemis_staging1_nodes
-       playbook: playbooks/helios-runner/artemis-staging1-deploy.yml
        timeout: 30m
 
 .. list-table::
@@ -273,11 +288,9 @@ An annotated example is shipped as ``agent/config.example.yaml``:
      - Where the agent token is stored after registration (mode ``0600``).
    * - ``poll_interval``
      - How often an idle agent asks for a job.
-   * - ``deployment_repository.dir`` / ``.branch``
-     - The local clone and the branch that is checked out before every job (default ``main``;
-       letters, digits and ``. _ / -`` only).
-   * - ``ansible_inventory``
-     - Inventory path, relative to the clone.
+   * - ``repositories_dir``
+     - Directory for the agent's clones, one per repository (default
+       ``/var/lib/helios-agent/repositories``).
    * - ``vault``
      - Optional. ``address`` (``https`` URL; ``http`` only for a loopback host) and
        ``role_id_file`` / ``secret_id_file``, the files
@@ -286,15 +299,40 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    * - ``environments``
      - The allow-list, see below.
 
-**Allow-list semantics.** A job is run only if its environment name is a key under ``environments``
-and its commit SHA matches ``^[0-9a-f]{40}$``. Otherwise the agent reports the job as ``FAILED`` with
-a log line and executes nothing. The key must equal the Helios environment name exactly. Nothing from
-a job is ever interpreted as a command, path or option, and no shell is used.
+Per environment:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Key
+     - Meaning
+   * - ``repository``
+     - ``owner/name`` of the only playbook repository this environment may use.
+   * - ``inventory``
+     - Inventory path, relative to the repository.
+   * - ``inventory_group``
+     - Passed to ``--limit``.
+   * - ``timeout``
+     - Maximum run time of the playbook.
+   * - ```github_token_file```
+     - Optional. File with a GitHub token (read access) for a private repository.
+
+**Allow-list semantics.** A job is run only if its environment name is a key under ``environments``,
+its commit SHA matches ``^[0-9a-f]{40}$``, its playbook repository equals the environment's
+``repository``, and its branch and playbook path are well-formed (the path is relative and stays
+inside the clone). Otherwise the agent reports the job as ``FAILED`` with a log line and executes
+nothing. The key must equal the Helios environment name exactly. Nothing from a job is ever
+interpreted as a command or option, and no shell is used.
+
+**Migrating an old configuration.** The keys ``deployment_repository``, ``ansible_inventory`` and the
+per-environment ``playbook`` no longer exist, and the agent refuses to start with a message that
+points to the replacement: move the repository to ``repository`` and ``inventory`` of each
+environment, and set the playbook path and branch in Helios.
 
 **Validation at start-up.** The agent refuses to start if the file contains an unknown or misspelled
-key, if a playbook or inventory path is absolute or leaves the clone, if ``inventory_group`` is empty,
-if a ``timeout`` is not positive, if the branch name contains other characters than the ones above, or
-if a ``vault`` section is incomplete. A job that
+key (including the old keys listed above), if ``repository`` is not of the form ``owner/name``, if the
+inventory path is absolute or leaves the clone, if ``inventory_group`` is empty, if a ``timeout`` is
+not positive, or if a ``vault`` section is incomplete. A job that
 exceeds its timeout is killed (the whole process group) and ends as ``FAILED``.
 
 Ansible contract
@@ -304,7 +342,7 @@ The agent runs exactly the following, with the clone as working directory:
 
 .. code-block:: text
 
-   ansible-playbook <playbook> -i <ansible_inventory> --limit <inventory_group> \
+   ansible-playbook <playbook path from the job> -i <inventory> --limit <inventory_group> \
      -e artifact_ref=<commit sha> -e environment=<helios environment name>
 
 The agent passes **only** ``VAULT_ADDR`` and ``VAULT_TOKEN`` in the process environment for secrets;
@@ -328,8 +366,8 @@ Playbooks must:
 - be idempotent, update multi-node targets one node first, and exit non-zero on any failure.
 
 The existing Artemis playbooks take ``-e artemis_version=...``. Add a thin **wrapper playbook** that
-maps ``artifact_ref`` to ``artemis_version`` and imports the existing playbook; point ``playbook:`` in
-``config.yaml`` at the wrapper.
+maps ``artifact_ref`` to ``artemis_version`` and imports the existing playbook; set the wrapper as the
+playbook path in Helios.
 
 .. _agents-vault:
 
@@ -341,7 +379,7 @@ Vault is optional. Without a ``vault`` section the agent does not contact Vault 
 deployment playbooks need no secrets from Vault. Set up Vault only if a playbook reads secrets from it.
 
 Playbooks read their secrets themselves with Ansible's ``hashi_vault`` lookup (KV version 2, mount
-``artemis``; token authentication is configured in the deployment repository's ``ansible.cfg``).
+``artemis``; token authentication is configured in the playbook repository's ``ansible.cfg``).
 The agent never reads a secret value; it only supplies a short-lived token.
 
 Because an agent needs a non-interactive identity, every agent gets an **AppRole**:
@@ -362,7 +400,7 @@ Because an agent needs a non-interactive identity, every agent gets an **AppRole
   ``secret_id`` and tokens are never sent to another server.
 - The AppRole's token TTL must be **longer than the longest job timeout**.
 - **Rotate the** ``secret_id`` on a documented schedule and update the file on the agent host.
-- Which secrets are read is decided by the playbooks in the deployment repository, never by a job.
+- Which secrets are read is decided by the playbooks in the playbook repository, never by a job.
 
 If the Vault login fails, the job ends as ``FAILED`` with the reason in the log and nothing is
 executed.
@@ -377,7 +415,7 @@ Keys and tiers
   reach production.
 - The production agent host is the most critical asset: install minimal software, keep it only in the
   AET VPN, forward its logs off the host, and use a separate SSH key (and Vault policy, if used).
-- If the deployment repository is private, use one read-only deploy key per agent host for it.
+- If the playbook repository is private, give the environment a read-only GitHub token file (``github_token_file``) and keep it mode ``0600``.
 
 .. _agents-ansible:
 
@@ -395,7 +433,7 @@ The agent starts ``ansible-playbook`` from its own ``PATH``. Make the venv visib
 ``Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin`` in the systemd unit (a commented example
 is in ``agent/packaging/helios-agent.service``). ``ansible-galaxy`` also needs the venv's ``PATH``, or
 its full path as above, when you run it by hand. Run the ``pip`` and ``ansible-galaxy`` commands again
-after you update the deployment repository, because the agent only updates the clone, not the
+after you update the playbook repository, because the agent only updates the clone, not the
 environment.
 
 .. _agents-systemd:
@@ -409,7 +447,7 @@ It needs ``git`` and ``ansible-playbook`` on the host (see :ref:`agents-ansible`
 #. Install the binary (for example to ``/usr/local/bin/helios-agent``), create a dedicated user and
    the directories for the token and configuration.
 #. Copy ``agent/config.example.yaml`` to ``/etc/helios-agent/config.yaml`` and adapt it (see
-   :ref:`agents-config`). Create the clone of the deployment repository.
+   :ref:`agents-config`). The agent creates its clones itself.
 #. Install the unit ``agent/packaging/helios-agent.service`` to ``/etc/systemd/system/``. If Ansible
    lives in a virtual environment, uncomment and adapt its ``Environment=PATH=...`` line.
 #. For the **first start only**, provide the enrollment token to the service, for example with a
@@ -484,7 +522,7 @@ Helios Runner wrappers from `ls1intum/artemis-ansible#148
 
    * - Environment
      - Type
-     - Playbook (deployment repository)
+     - Playbook path (set in Helios)
      - Inventory group
    * - ``artemis-test1.artemis.cit.tum.de``
      - Docker Compose
@@ -503,34 +541,37 @@ configuration has no ``vault`` section.
 #. `ls1intum/artemis-ansible-collection#310 <https://github.com/ls1intum/artemis-ansible-collection/pull/310>`_
    is merged, and its ``artemis-docker.sh`` is rolled out to Test Server 1. Someone with Vault access
    (for example the Artemis team) must do this, because the setup playbook needs secrets.
-#. #148 is merged into the deployment repository.
+#. #148 is merged into the playbook repository.
 
 **Platform setup (once)**
 
-#. Create or reuse the deployment repository and set up branch protection. The pilot clones the public
-   ``https://github.com/ls1intum/artemis-ansible.git`` via HTTPS; no deploy key is needed.
+#. Create or reuse the playbook repository and set up branch protection. The pilot uses the public
+   ``ls1intum/artemis-ansible``; the agent clones it itself via HTTPS and needs no credential.
 #. Install Ansible in a venv (see :ref:`agents-ansible`) and put it on the ``PATH`` of the unit.
 #. Put a read-only GitHub token (``actions:read`` on ``ls1intum/Artemis``) into
    ``/etc/helios-agent/github-token``, mode ``0600``, owned by the agent's user. The Staging 1
    playbook reads it.
 #. Set up the agent host, write ``config.yaml`` with both environments, install the agent,
    create the agent in Helios with both environments, enroll it and check that it is online.
+#. In Helios, open *Setup Helios Runner* and set the project's default playbook (repository, branch
+   and path); an environment that needs another playbook overrides it on its edit page.
 #. ``helios.deployment.require-tum`` may be ``false`` for the pilot.
 
 **For each environment**
 
-#. The playbook exists in the deployment repository and takes ``artifact_ref`` (for the pilot, the
+#. The playbook exists in the playbook repository and takes ``artifact_ref`` (for the pilot, the
    playbooks of #148).
 #. Check what the environment's current GitHub workflow does around ``ansible-playbook`` -- secrets,
    variables, database migrations -- and reproduce it in the playbook.
 #. Its secrets are available to the playbook: in files on the agent host, or, if Vault is used, under
    the tier's path with a policy that can read them.
-#. In Helios, set the deployment method of the environment to **Helios Runner**.
+#. In Helios, set the deployment method of the environment to **Helios Runner** (a deployment is
+   refused while neither the project default nor the environment has a playbook).
 #. Verify:
 
    - **Deploy:** a deployment goes *queued*, *in progress*, *success* with a live log, and the log
-     names the deployment repository revision. The progress shows *Pre-deployment* while the agent
-     updates its deployment repository and *Deployment* while the playbook runs; the time estimates
+     names the playbook repository revision. The progress shows *Pre-deployment* while the agent
+     updates its clone and *Deployment* while the playbook runs; the time estimates
      come from earlier Helios Runner deployments of the environment.
    - **Cancel:** cancelling a running deployment stops the playbook and ends in ``CANCELLED``.
    - **Approval:** with required reviewers (explicit users), nothing starts before approval, and a
@@ -542,7 +583,7 @@ configuration has no ``vault`` section.
      agent is refused.
    - **Secrets:** the GitHub token file reaches the Staging 1 playbook and its value appears neither
      in the job, in Helios nor in the log. If Vault is configured, the same holds for the Vault token.
-   - **Changed playbook:** commit a change to the deployment repository and check that the next job
+   - **Changed playbook:** commit a change to the playbook repository and check that the next job
      uses it.
    - **Switch back:** set the environment back to *GitHub + Gateway*, deploy, and then switch to
      *Helios Runner* again. Other environments with *GitHub + Gateway* must deploy exactly as before.
