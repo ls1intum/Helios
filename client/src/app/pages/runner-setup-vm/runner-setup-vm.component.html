@@ -1,0 +1,161 @@
+<app-page-heading [repositoryId]="repositoryId()">
+  <div heading>Setup Helios Runner: VM</div>
+  <div description>
+    The Helios Runner is an agent that asks Helios for deployments and runs an Ansible playbook against your servers. These steps install it on an Ubuntu VM that can reach Helios
+    and your servers over SSH. Run each command on the VM unless the step says otherwise. The playbook itself is described in the
+    <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2">playbook guide</a>.
+  </div>
+</app-page-heading>
+
+<div class="max-w-4xl flex flex-col gap-8 text-sm">
+  <section class="flex flex-col gap-2">
+    <h3 class="text-lg font-semibold">Placeholders</h3>
+    <p>Replace these in the commands below:</p>
+    <ul class="list-disc pl-6 flex flex-col gap-1">
+      <li><code>&lt;helios-url&gt;</code>: the address of Helios, without a trailing slash</li>
+      <li><code>&lt;environment-name&gt;</code>: the name of the environment in Helios (not its display name)</li>
+      <li><code>&lt;environment-id&gt;</code>: the id of the environment in Helios; it is the number in the address of its edit page</li>
+      <li><code>&lt;owner&gt;/&lt;repository&gt;</code> and <code>&lt;branch&gt;</code>: the GitHub repository and branch that hold the playbook</li>
+      <li><code>&lt;inventory-group&gt;</code>: the group of the inventory that holds the servers of the environment</li>
+      <li>
+        <code>&lt;target-host&gt;</code>, <code>&lt;target&gt;</code> and <code>&lt;ssh-user&gt;</code>: a server the playbook deploys to, a short name for its SSH key and the user
+        to log in as
+      </li>
+      <li><code>&lt;agent-name&gt;</code>: a name for this Helios Runner, for example the name of the VM</li>
+      <li><code>&lt;vm-host&gt;</code>: the address of this VM</li>
+      <li><code>&lt;agent-id&gt;</code> and <code>&lt;enrollment-token&gt;</code>: the <code>id</code> and <code>enrollmentToken</code> returned in step 11</li>
+      <li>
+        <code>&lt;admin-token&gt;</code>: the access token of an admin of this repository in Helios, for example copied from the <code>Authorization</code> header of a request in
+        the developer tools of your browser
+      </li>
+    </ul>
+  </section>
+
+  <ol class="flex flex-col gap-8 list-none p-0">
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">1. Install the packages</h3>
+      <app-copy-block [text]="commands.packages" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">2. Create the system user</h3>
+      <p>The Helios Runner runs as <code>helios-agent</code>. Its home <code>/var/lib/helios-agent</code> holds the access token, the repository clones and the SSH keys.</p>
+      <app-copy-block [text]="commands.user" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">3. Install Ansible in a virtual environment</h3>
+      <app-copy-block [text]="commands.venv" />
+      <app-copy-block [text]="commands.ansible" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">4. Install the Ansible collections of the playbook</h3>
+      <p>
+        Download the <code>requirements.yml</code> of the playbook repository (for a private repository, copy it to the VM instead) and install the collections for the agent user.
+        Run the second command again when the requirements change.
+      </p>
+      <app-copy-block [text]="commands.requirementsDownload" />
+      <app-copy-block [text]="commands.collections" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">5. Create an SSH key per server</h3>
+      <p>Repeat this step for every server the playbook deploys to.</p>
+      <app-copy-block [text]="commands.sshDir" />
+      <app-copy-block [text]="commands.sshKey" />
+      <p>
+        Give the public key to whoever manages the server. They add it for a deployment user, ideally with sudo rights limited to the one command the playbook runs (for example
+        <code>/usr/bin/bash /opt/artemis/artemis-docker.sh restart *</code>).
+      </p>
+      <app-copy-block [text]="commands.sshPublicKey" />
+      <p>Tell SSH which user and key to use for the server, then accept its host key once:</p>
+      <app-copy-block [text]="commands.sshConfig" />
+      <app-copy-block [text]="commands.sshConfigMode" />
+      <app-copy-block [text]="commands.sshHostKey" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">6. Create the configuration directory</h3>
+      <app-copy-block [text]="commands.configDir" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">7. Optional: a token for a private playbook repository</h3>
+      <p>
+        Only needed if the playbook repository is private. Use a GitHub token with read access to that repository only, and put nothing but the token into the file. Name the file
+        in <code>github_token_file</code> of the environment in step 9.
+      </p>
+      <app-copy-block [text]="commands.tokenFile" />
+      <app-copy-block [text]="commands.tokenEdit" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">8. Install the Helios Runner</h3>
+      <p>Build the binary in the <code>agent</code> directory of the Helios repository on your machine and copy it to the VM:</p>
+      <app-copy-block [text]="commands.build" />
+      <app-copy-block [text]="commands.copyBinary" />
+      <p>On the VM:</p>
+      <app-copy-block [text]="commands.installBinary" />
+      <app-copy-block [text]="commands.version" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">9. Configure the Helios Runner</h3>
+      <p>
+        Create <code>/etc/helios-agent/config.yaml</code> and paste the configuration below. Add one entry under <code>environments</code> per environment this VM deploys. The
+        Helios Runner deploys an environment only with the playbook repository named here, so a playbook location set in Helios cannot point it at another repository.
+      </p>
+      <app-copy-block [text]="commands.configFile" />
+      <app-copy-block [text]="commands.configEdit" />
+      <app-copy-block [text]="configYaml" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">10. Install the systemd service</h3>
+      <p>Create the unit and paste the content below. The <code>PATH</code> line makes the Ansible of step 3 available to the Helios Runner.</p>
+      <app-copy-block [text]="commands.unitEdit" />
+      <app-copy-block [text]="systemdUnit" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">11. Create the Helios Runner in Helios</h3>
+      <p>
+        Run this anywhere with access to Helios. The response contains a one-time enrollment token (<code>enr-…</code>), shown only once. The environments must belong to this
+        repository and must not be served by another Helios Runner.
+      </p>
+      <app-copy-block [text]="createAgent()" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">12. Start the Helios Runner for the first time</h3>
+      <p>Provide the enrollment token for the first start with a drop-in. Add these lines in the editor that opens:</p>
+      <app-copy-block [text]="commands.dropIn" />
+      <app-copy-block [text]="dropInContent" />
+      <app-copy-block [text]="commands.start" />
+      <p>
+        On start the Helios Runner reads <code>HELIOS_ENROLLMENT_TOKEN</code> once, registers with Helios, stores its access token in <code>/var/lib/helios-agent/token</code> and
+        removes the variable from its environment. When the log shows the registration, remove the drop-in and restart:
+      </p>
+      <app-copy-block [text]="commands.registrationLog" />
+      <app-copy-block [text]="commands.revert" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">13. Check that it is online</h3>
+      <p>The log shows the Helios Runner polling for jobs, and Helios lists it with <code>"online": true</code>:</p>
+      <app-copy-block [text]="commands.follow" />
+      <app-copy-block [text]="listAgents()" />
+      <p>To change the environments of the Helios Runner later (the list replaces the current one):</p>
+      <app-copy-block [text]="assignEnvironments()" />
+    </li>
+
+    <li class="flex flex-col gap-2">
+      <h3 class="text-lg font-semibold">14. Deploy</h3>
+      <p>
+        In Helios, set the Deployment Method of the environment to Helios Runner and make sure it has a playbook location, either the project default or its own (see the
+        <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2">playbook guide</a>). Then deploy.
+      </p>
+    </li>
+  </ol>
+</div>

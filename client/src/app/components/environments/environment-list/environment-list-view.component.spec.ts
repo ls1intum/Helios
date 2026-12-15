@@ -7,6 +7,7 @@ import { getAllEnabledEnvironmentsQueryKey, getAllEnvironmentsQueryKey, getEnvir
 import { DateService } from '@app/core/services/date.service';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
+import { RepositoryService } from '@app/core/services/repository.service';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { EnvironmentListViewComponent } from './environment-list-view.component';
@@ -174,6 +175,36 @@ describe('EnvironmentListViewComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(host().textContent).toContain('Sync Environments');
+  });
+
+  describe('Setup Helios Runner', () => {
+    const setupButton = () => Array.from(host().querySelectorAll('button')).find(element => element.textContent?.includes('Setup Helios Runner'));
+
+    beforeEach(async () => {
+      TestBed.inject(RepositoryService).currentRepositoryId.set(3);
+      fixture.componentRef.setInput('hideLinkToList', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+    });
+
+    it('is hidden for users below maintainer', () => {
+      expect(setupButton()).toBeUndefined();
+    });
+
+    it('is shown to maintainers next to Sync Environments and opens the choice dialog', async () => {
+      admin.set(true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const button = setupButton();
+      expect(button).toBeTruthy();
+      expect(document.querySelector('[data-testid="runner-setup-vm"]')).toBeNull();
+
+      button?.click();
+      await fixture.whenStable();
+
+      expect(document.querySelector('[data-testid="runner-setup-vm"]')).toBeTruthy();
+      expect(document.querySelector('[data-testid="runner-setup-playbook"]')).toBeTruthy();
+    });
   });
 
   describe('cancelDeployment', () => {

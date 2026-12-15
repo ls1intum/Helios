@@ -1,0 +1,159 @@
+<app-page-heading [repositoryId]="repositoryId()">
+  <div heading>Setup Helios Runner: Playbook</div>
+  <div description>
+    For environments with the Deployment Method Helios Runner, Helios sends each deployment to a Helios Runner, which runs an Ansible playbook from a GitHub repository. Write the
+    playbook as described below, then set where it is: as project default for all environments, or per environment on its edit page. The VM is set up with the
+    <a [routerLink]="vmGuideLink()" class="underline underline-offset-2">VM guide</a>.
+  </div>
+</app-page-heading>
+
+<div class="max-w-4xl flex flex-col gap-8 text-sm">
+  <section class="flex flex-col gap-2">
+    <h3 class="text-lg font-semibold">What the playbook gets</h3>
+    <p>The Helios Runner clones the repository, checks out the branch and runs the playbook in the clone:</p>
+    <app-copy-block [text]="agentCommand" />
+    <ul class="list-disc pl-6 flex flex-col gap-1">
+      <li><code>artifact_ref</code>: the full 40-character commit SHA to deploy.</li>
+      <li>
+        <code>environment</code>: the name of the environment in Helios. It is a reserved name in Ansible, so Ansible prints a warning; most playbooks ignore it and rely on the
+        inventory group.
+      </li>
+      <li>
+        <code>--limit &lt;inventory_group&gt;</code>: the inventory group of the environment, set by the operator of the Helios Runner. One playbook can deploy several
+        environments.
+      </li>
+      <li>A deployment succeeds when <code>ansible-playbook</code> exits with 0. Fail early, before touching a server, if the build of the commit does not exist.</li>
+    </ul>
+  </section>
+
+  <section class="flex flex-col gap-2">
+    <h3 class="text-lg font-semibold">Repository layout</h3>
+    <app-copy-block [text]="repositoryLayout" />
+  </section>
+
+  <section class="flex flex-col gap-2">
+    <h3 class="text-lg font-semibold">Example</h3>
+    <p>A playbook that deploys the Docker image of a commit to Docker-based test servers. Replace the <code>&lt;…&gt;</code> placeholders.</p>
+    <span class="font-medium">playbooks/deploy.yml</span>
+    <app-copy-block [text]="examplePlaybook" />
+    <span class="font-medium">hosts</span>
+    <app-copy-block [text]="exampleHosts" />
+    <span class="font-medium">requirements.yml</span>
+    <app-copy-block [text]="exampleRequirements" />
+  </section>
+
+  <section class="flex flex-col gap-2">
+    <h3 class="text-lg font-semibold">What to ask the operator of the Helios Runner for</h3>
+    <ul class="list-disc pl-6 flex flex-col gap-1">
+      <li>SSH access for the public key of the Helios Runner on every server of the inventory group, for a deployment user that may run only the commands the playbook needs.</li>
+      <li>
+        An entry for each environment in the configuration of the Helios Runner. The Helios Runner deploys an environment only with the repository named there, so tell the operator
+        the repository and the inventory group:
+      </li>
+    </ul>
+    <app-copy-block [text]="operatorConfigEntry" />
+    <ul class="list-disc pl-6 flex flex-col gap-1">
+      <li>The collections in <code>requirements.yml</code>, installed on the VM.</li>
+      <li>For a private repository, a GitHub token with read access to it.</li>
+    </ul>
+  </section>
+
+  <p-divider />
+
+  <section class="flex flex-col gap-3">
+    <h3 class="text-lg font-semibold">Project default</h3>
+    <p class="text-muted-color">
+      Used by every environment without its own playbook location. Leave all three fields empty and save to remove the project default; environments without their own location then
+      cannot be deployed with the Helios Runner.
+    </p>
+    @if (settingsQuery.isPending()) {
+      <p>Loading settings...</p>
+    } @else {
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div class="flex flex-col gap-1">
+          <label for="playbook-default-repository" class="font-medium">Repository</label>
+          <input pInputText id="playbook-default-repository" type="text" placeholder="owner/repository" [ngModel]="repository()" (ngModelChange)="repository.set($event)" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="playbook-default-branch" class="font-medium">Branch</label>
+          <input pInputText id="playbook-default-branch" type="text" placeholder="main" [ngModel]="branch()" (ngModelChange)="branch.set($event)" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label for="playbook-default-path" class="font-medium">Path</label>
+          <input pInputText id="playbook-default-path" type="text" placeholder="playbooks/deploy.yml" [ngModel]="path()" (ngModelChange)="path.set($event)" />
+        </div>
+      </div>
+      @if (!isComplete()) {
+        <p-message severity="error" size="small">Fill in repository, branch and path, or leave all three empty to remove the project default.</p-message>
+      }
+      <div class="flex justify-end">
+        <p-button label="Save" (onClick)="saveDefault()" [disabled]="!isComplete() || !hasChanges()" [loading]="updateSettings.isPending()" data-testid="playbook-default-save" />
+      </div>
+    }
+  </section>
+
+  <section class="flex flex-col gap-3">
+    <h3 class="text-lg font-semibold">Environments</h3>
+    <p class="text-muted-color">The playbook location each environment uses. An environment's own location (Override) is set on its edit page.</p>
+    @if (environmentsQuery.isPending()) {
+      <p>Loading environments...</p>
+    } @else {
+      <p-table [value]="environmentRows()" styleClass="w-full">
+        <ng-template #header>
+          <tr>
+            <th>Environment</th>
+            <th>Deployment Method</th>
+            <th>Playbook</th>
+            <th>Source</th>
+            @if (canEditEnvironments()) {
+              <th></th>
+            }
+          </tr>
+        </ng-template>
+        <ng-template #body let-row>
+          <tr [attr.data-testid]="'playbook-environment-' + row.environment.id">
+            <td>{{ row.label }}</td>
+            <td>{{ row.environment.deploymentMethod === 'AGENT' ? 'Helios Runner' : 'GitHub + Gateway' }}</td>
+            <td>
+              @if (row.location; as location) {
+                <div class="flex flex-col">
+                  @if (location.htmlUrl) {
+                    <a [href]="location.htmlUrl" target="_blank" rel="noopener" class="underline underline-offset-2 font-mono break-all">{{ location.path }}</a>
+                  } @else {
+                    <span class="font-mono break-all">{{ location.path }}</span>
+                  }
+                  <span class="text-muted-color">{{ location.repository }} &#64; {{ location.branch }}</span>
+                </div>
+              } @else {
+                <span class="text-muted-color">Not set</span>
+              }
+            </td>
+            <td>
+              @switch (row.source) {
+                @case ('default') {
+                  <p-tag value="Project default" severity="secondary" />
+                }
+                @case ('override') {
+                  <p-tag value="Override" severity="info" />
+                }
+                @default {
+                  <p-tag value="Not set" severity="warn" />
+                }
+              }
+            </td>
+            @if (canEditEnvironments()) {
+              <td>
+                <a [routerLink]="['/repo', repositoryId(), 'environment', row.environment.id, 'edit']" class="underline underline-offset-2">Edit</a>
+              </td>
+            }
+          </tr>
+        </ng-template>
+        <ng-template #emptymessage>
+          <tr>
+            <td colspan="5">No environments found.</td>
+          </tr>
+        </ng-template>
+      </p-table>
+    }
+  </section>
+</div>

@@ -36,8 +36,10 @@ import { isAgentDeployment } from '../agent-deployment';
 import { EnvironmentAccordionComponent } from '../environment-accordion/environment-accordion.component';
 import { DeployConfirmationComponent } from '@app/components/dialogs/deploy-confirmation/deploy-confirmation.component';
 import { LockConfirmationComponent } from '@app/components/dialogs/lock-confirmation/lock-confirmation.component';
+import { RunnerSetupChoiceComponent } from '@app/components/dialogs/runner-setup-choice/runner-setup-choice.component';
+import { RepositoryService } from '@app/core/services/repository.service';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconRefresh, IconServerCog, IconFilter, IconFilterPlus } from 'angular-tabler-icons/icons';
+import { IconRefresh, IconServerBolt, IconServerCog, IconFilter, IconFilterPlus } from 'angular-tabler-icons/icons';
 
 // Define an enum for environment types
 export type EnvironmentTypeFilter = 'ALL' | 'TEST' | 'STAGING' | 'PRODUCTION';
@@ -63,10 +65,11 @@ export type EnvironmentTypeFilter = 'ALL' | 'TEST' | 'STAGING' | 'PRODUCTION';
     EnvironmentAccordionComponent,
     DeployConfirmationComponent,
     LockConfirmationComponent,
+    RunnerSetupChoiceComponent,
     CheckboxModule,
     PopoverModule,
   ],
-  providers: [DatePipe, provideTablerIcons({ IconRefresh, IconServerCog, IconFilter, IconFilterPlus })],
+  providers: [DatePipe, provideTablerIcons({ IconRefresh, IconServerBolt, IconServerCog, IconFilter, IconFilterPlus })],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './environment-list-view.component.html',
 })
@@ -78,9 +81,13 @@ export class EnvironmentListViewComponent implements OnDestroy {
   private currentTime = signal(Date.now());
   private intervalId: number | undefined;
   private messageService = inject(MessageService);
+  private repositoryService = inject(RepositoryService);
 
   deployDialogVisible = signal(false);
   lockDialogVisible = signal(false);
+  runnerSetupDialogVisible = signal(false);
+  /** The repository of the current page; the Helios Runner setup guides live under it. */
+  currentRepositoryId = computed(() => this.repositoryService.currentRepositoryId());
   selectedEnv = signal<EnvironmentDto | undefined>(undefined);
 
   showLatestDeployment: boolean = true;

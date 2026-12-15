@@ -59,6 +59,16 @@ export const routes: Routes = [
                 canActivate: [adminGuard],
               },
               {
+                path: 'runner-setup/vm',
+                loadComponent: () => import('./pages/runner-setup-vm/runner-setup-vm.component').then(m => m.RunnerSetupVmComponent),
+                canActivate: [maintainerGuard],
+              },
+              {
+                path: 'runner-setup/playbook',
+                loadComponent: () => import('./pages/runner-setup-playbook/runner-setup-playbook.component').then(m => m.RunnerSetupPlaybookComponent),
+                canActivate: [maintainerGuard],
+              },
+              {
                 path: ':environmentId/history',
                 loadComponent: () => import('./pages/environment-deployment-history/environment-deployment-history.component').then(m => m.EnvironmentDeploymentHistoryComponent),
               },
