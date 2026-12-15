@@ -203,6 +203,12 @@ public class DeploymentService {
       throw new ResponseStatusException(
           HttpStatus.BAD_REQUEST, "The commit sha must be a full 40-character lowercase hex sha.");
     }
+    if (environmentService.effectivePlaybook(environment).isEmpty()) {
+      throw new ResponseStatusException(
+          HttpStatus.CONFLICT,
+          "No Ansible playbook is configured for this environment. Set one in Setup Helios "
+              + "Runner or on the environment.");
+    }
     // Approvals for agent deployments are recorded in Helios, so each reviewer needs a row.
     // Team-only rules cannot be expanded to members yet, so they are refused up front. So is a
     // rule that would leave nobody able to approve (the only reviewer is the creator and
@@ -293,6 +299,17 @@ public class DeploymentService {
     heliosDeployment.setUser(authService.getUserId());
     heliosDeployment.setStatus(initialStatus);
     heliosDeployment.setDeploymentMethod(environment.getDeploymentMethod());
+    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
+      // Snapshot: a later change of the override or project default leaves this job unchanged.
+      environmentService
+          .effectivePlaybook(environment)
+          .ifPresent(
+              playbook -> {
+                heliosDeployment.setPlaybookRepository(playbook.repository());
+                heliosDeployment.setPlaybookBranch(playbook.branch());
+                heliosDeployment.setPlaybookPath(playbook.path());
+              });
+    }
     // An agent deployment runs no workflow, so it records the requested branch.
     heliosDeployment.setBranchName(
         environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT

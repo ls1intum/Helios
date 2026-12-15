@@ -28,6 +28,15 @@ export const GitRepoSettingsDtoSchema = {
       type: 'integer',
       format: 'int64',
     },
+    playbookRepository: {
+      type: 'string',
+    },
+    playbookBranch: {
+      type: 'string',
+    },
+    playbookPath: {
+      type: 'string',
+    },
   },
 } as const;
 
@@ -324,8 +333,35 @@ export const EnvironmentDtoSchema = {
     agentOnline: {
       type: 'boolean',
     },
+    playbookOverride: {
+      $ref: '#/components/schemas/PlaybookLocationDto',
+    },
+    effectivePlaybook: {
+      $ref: '#/components/schemas/PlaybookLocationDto',
+    },
+    effectivePlaybookIsDefault: {
+      type: 'boolean',
+    },
   },
   required: ['id', 'name'],
+} as const;
+
+export const PlaybookLocationDtoSchema = {
+  type: 'object',
+  properties: {
+    repository: {
+      type: 'string',
+    },
+    branch: {
+      type: 'string',
+    },
+    path: {
+      type: 'string',
+    },
+    htmlUrl: {
+      type: 'string',
+    },
+  },
 } as const;
 
 export const EnvironmentStatusDtoSchema = {
@@ -749,6 +785,15 @@ export const JobDtoSchema = {
       type: 'string',
     },
     requestedBy: {
+      type: 'string',
+    },
+    playbookRepository: {
+      type: 'string',
+    },
+    playbookBranch: {
+      type: 'string',
+    },
+    playbookPath: {
       type: 'string',
     },
   },

@@ -85,6 +85,10 @@ class AgentDeployIT extends HeliosIntegrationTest {
     insertEnv(AGENT_ENV, "agent-env", "AGENT");
     insertEnv(NO_AGENT_ENV, "no-agent-env", "AGENT");
     insertEnv(GITHUB_ENV, "github-env", "GITHUB");
+    jdbc.update(
+        "INSERT INTO repository_settings (repository_id, playbook_repository, playbook_branch, "
+            + "playbook_path) VALUES (?, 'ls1intum/artemis-ansible', 'main', 'default.yml')",
+        REPO);
 
     RepositoryContext.setRepositoryId(String.valueOf(REPO));
     try {
@@ -188,6 +192,56 @@ class AgentDeployIT extends HeliosIntegrationTest {
     assertThat(
             jdbc.queryForObject("SELECT count(*) FROM helios_deployment", Integer.class))
         .isZero();
+  }
+
+  @Test
+  void shouldRejectDeployWithoutPlaybook() {
+    jdbc.update("DELETE FROM repository_settings");
+    // a TEST environment is locked by a deploy, so a rejection must leave it unlocked
+    jdbc.update("UPDATE environment SET type = 'TEST' WHERE id = ?", AGENT_ENV);
+
+    assertThatThrownBy(() -> deploy(AGENT_ENV, SHA))
+        .isInstanceOfSatisfying(
+            ResponseStatusException.class,
+            e -> {
+              assertThat(e.getStatusCode().value()).isEqualTo(409);
+              assertThat(e.getReason())
+                  .isEqualTo(
+                      "No Ansible playbook is configured for this environment. Set one in "
+                          + "Setup Helios Runner or on the environment.");
+            });
+    assertThat(
+            jdbc.queryForObject("SELECT count(*) FROM helios_deployment", Integer.class))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT locked FROM environment WHERE id = ?", Boolean.class, AGENT_ENV))
+        .isFalse();
+  }
+
+  @Test
+  void shouldSnapshotEffectivePlaybookOnDeployment() throws Exception {
+    deploy(AGENT_ENV, SHA);
+    long id = onlyDeploymentId(AGENT_ENV);
+    // the project default changes while the job is queued
+    jdbc.update(
+        "UPDATE repository_settings SET playbook_repository = 'ls1intum/other', "
+            + "playbook_branch = 'feature/x', playbook_path = 'other.yml'");
+
+    assertThat(
+            jdbc.queryForMap(
+                "SELECT playbook_repository, playbook_branch, playbook_path "
+                    + "FROM helios_deployment WHERE id = ?",
+                id))
+        .containsEntry("playbook_repository", "ls1intum/artemis-ansible")
+        .containsEntry("playbook_branch", "main")
+        .containsEntry("playbook_path", "default.yml");
+    mockMvc
+        .perform(post("/api/agent/poll").header("Authorization", "Bearer " + agentToken))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.playbookRepository", is("ls1intum/artemis-ansible")))
+        .andExpect(jsonPath("$.playbookBranch", is("main")))
+        .andExpect(jsonPath("$.playbookPath", is("default.yml")));
   }
 
   @Test

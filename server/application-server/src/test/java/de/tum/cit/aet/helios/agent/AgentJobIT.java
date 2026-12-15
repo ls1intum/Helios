@@ -181,6 +181,33 @@ class AgentJobIT extends HeliosIntegrationTest {
   }
 
   @Test
+  void poll_returnsPlaybookLocationOfTheDeployment() throws Exception {
+    long id = insertDeployment(ENV_1, "QUEUED");
+    jdbc.update(
+        "UPDATE helios_deployment SET playbook_repository = 'ls1intum/artemis-ansible', "
+            + "playbook_branch = 'feature/helios-runner-wrappers', "
+            + "playbook_path = 'playbooks/helios-runner/artemis-tests-deploy.yml' WHERE id = ?",
+        id);
+    poll(token1)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.jobId", is((int) id)))
+        .andExpect(jsonPath("$.playbookRepository", is("ls1intum/artemis-ansible")))
+        .andExpect(jsonPath("$.playbookBranch", is("feature/helios-runner-wrappers")))
+        .andExpect(
+            jsonPath("$.playbookPath", is("playbooks/helios-runner/artemis-tests-deploy.yml")));
+  }
+
+  @Test
+  void poll_withoutPlaybookSnapshot_sendsNullLocation() throws Exception {
+    insertDeployment(ENV_1, "QUEUED");
+    poll(token1)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.playbookRepository", nullValue()))
+        .andExpect(jsonPath("$.playbookBranch", nullValue()))
+        .andExpect(jsonPath("$.playbookPath", nullValue()));
+  }
+
+  @Test
   void claim_isExclusiveUnderConcurrency() throws Exception {
     insertDeployment(ENV_1, "QUEUED");
     ExecutorService pool = Executors.newFixedThreadPool(2);

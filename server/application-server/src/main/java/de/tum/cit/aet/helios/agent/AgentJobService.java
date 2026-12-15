@@ -82,7 +82,10 @@ public class AgentJobService {
                   deployment.getId(),
                   deployment.getEnvironment().getName(),
                   deployment.getSha(),
-                  requesterOf(deployment));
+                  requesterOf(deployment),
+                  deployment.getPlaybookRepository(),
+                  deployment.getPlaybookBranch(),
+                  deployment.getPlaybookPath());
             });
   }
 

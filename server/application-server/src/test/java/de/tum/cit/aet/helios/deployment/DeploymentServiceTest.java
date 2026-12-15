@@ -26,6 +26,7 @@ import de.tum.cit.aet.helios.environment.EnvironmentLockHistory;
 import de.tum.cit.aet.helios.environment.EnvironmentLockHistoryRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
+import de.tum.cit.aet.helios.environment.PlaybookLocation;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
@@ -323,6 +324,10 @@ public class DeploymentServiceTest {
       Agent agent = new Agent();
       agent.setEnabled(true);
       when(agentRepository.findByEnvironmentId(1L)).thenReturn(List.of(agent));
+      // lenient: some tests are refused before the playbook is looked up
+      lenient()
+          .when(environmentService.effectivePlaybook(environment))
+          .thenReturn(Optional.of(new PlaybookLocation("ls1intum/ansible", "main", "p.yml")));
     } else {
       when(agentRepository.findByEnvironmentId(1L)).thenReturn(List.of());
     }
@@ -426,6 +431,39 @@ public class DeploymentServiceTest {
     verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
     assertEquals(HeliosDeployment.Status.WAITING, captor.getValue().getStatus());
     verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+  }
+
+  @Test
+  public void deploy_agentMethod_snapshotsThePlaybook() throws Exception {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L)).thenReturn(Optional.empty());
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    ArgumentCaptor<HeliosDeployment> captor = ArgumentCaptor.forClass(HeliosDeployment.class);
+    verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
+    assertEquals("ls1intum/ansible", captor.getValue().getPlaybookRepository());
+    assertEquals("main", captor.getValue().getPlaybookBranch());
+    assertEquals("p.yml", captor.getValue().getPlaybookPath());
+  }
+
+  @Test
+  public void deploy_agentMethod_withoutPlaybook_conflictsBeforeLockOrWrite() throws Exception {
+    arrangeAgentEnvironment(true);
+    environment.setType(Environment.Type.TEST);
+    when(environmentService.effectivePlaybook(environment)).thenReturn(Optional.empty());
+
+    ResponseStatusException ex =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    assertTrue(ex.getReason().startsWith("No Ansible playbook is configured"));
+    verify(environmentService, never()).lockEnvironment(any());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
   }
 
   @Test

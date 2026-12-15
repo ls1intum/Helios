@@ -297,6 +297,7 @@ export type {
   PaginatedWorkflowRunsResponse,
   PendingApprovalDto,
   PipelineDto,
+  PlaybookLocationDto,
   PollData,
   PollResponse,
   PollResponses,

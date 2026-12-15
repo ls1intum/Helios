@@ -13,6 +13,9 @@ export type GitRepoSettingsDto = {
   id?: number;
   lockExpirationThreshold?: number;
   lockReservationThreshold?: number;
+  playbookRepository?: string;
+  playbookBranch?: string;
+  playbookPath?: string;
 };
 
 export type WorkflowGroupDto = {
@@ -100,6 +103,16 @@ export type EnvironmentDto = {
   lockReservationWillExpireAt?: string;
   deploymentMethod?: 'GITHUB' | 'AGENT';
   agentOnline?: boolean;
+  playbookOverride?: PlaybookLocationDto;
+  effectivePlaybook?: PlaybookLocationDto;
+  effectivePlaybookIsDefault?: boolean;
+};
+
+export type PlaybookLocationDto = {
+  repository?: string;
+  branch?: string;
+  path?: string;
+  htmlUrl?: string;
 };
 
 export type EnvironmentStatusDto = {
@@ -242,6 +255,9 @@ export type JobDto = {
   environmentName?: string;
   commitSha?: string;
   requestedBy?: string;
+  playbookRepository?: string;
+  playbookBranch?: string;
+  playbookPath?: string;
 };
 
 export type JobStatusRequest = {

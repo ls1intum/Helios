@@ -1687,6 +1687,12 @@ components:
         lockReservationThreshold:
           type: integer
           format: int64
+        playbookRepository:
+          type: string
+        playbookBranch:
+          type: string
+        playbookPath:
+          type: string
     WorkflowGroupDto:
       type: object
       properties:
@@ -1943,9 +1949,26 @@ components:
           - AGENT
         agentOnline:
           type: boolean
+        playbookOverride:
+          $ref: "#/components/schemas/PlaybookLocationDto"
+        effectivePlaybook:
+          $ref: "#/components/schemas/PlaybookLocationDto"
+        effectivePlaybookIsDefault:
+          type: boolean
       required:
       - id
       - name
+    PlaybookLocationDto:
+      type: object
+      properties:
+        repository:
+          type: string
+        branch:
+          type: string
+        path:
+          type: string
+        htmlUrl:
+          type: string
     EnvironmentStatusDto:
       type: object
       properties:
@@ -2295,6 +2318,12 @@ components:
         commitSha:
           type: string
         requestedBy:
+          type: string
+        playbookRepository:
+          type: string
+        playbookBranch:
+          type: string
+        playbookPath:
           type: string
     JobStatusRequest:
       type: object
