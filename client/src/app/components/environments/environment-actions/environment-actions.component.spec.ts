@@ -6,6 +6,7 @@ import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
 import { client } from '@app/core/modules/openapi/client.gen';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
+import { provideRouter } from '@angular/router';
 import { vi } from 'vitest';
 import { EnvironmentActionsComponent } from './environment-actions.component';
 
@@ -96,6 +97,9 @@ describe('EnvironmentActionsComponent', () => {
     latestDeployment,
     ...overrides,
   });
+
+  const repository = { id: 5, name: 'Artemis', nameWithOwner: 'ls1intum/Artemis', htmlUrl: '', updatedAt: '2026-12-01T00:00:00Z' };
+  const playbook = { repository: 'ls1intum/artemis-ansible', branch: 'main', path: 'playbooks/deploy.yml' };
 
   function setEnvironment(latestDeployment?: EnvironmentDeployment, overrides: Partial<EnvironmentDto> = {}) {
     fixture.componentRef.setInput('environment', environment(latestDeployment, overrides));
@@ -230,7 +234,7 @@ describe('EnvironmentActionsComponent', () => {
 
     it('deploy enabled when linked', async () => {
       tumStatus({ required: true, linked: true, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT' });
+      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
       await settle();
 
       expect(component.tumLinkRequired()).toBe(false);
@@ -239,7 +243,7 @@ describe('EnvironmentActionsComponent', () => {
 
     it('deploy enabled when the TUM identity is not required', async () => {
       tumStatus({ required: false, linked: false, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT' });
+      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
       await settle();
 
       expect(component.tumLinkRequired()).toBe(false);
@@ -254,6 +258,82 @@ describe('EnvironmentActionsComponent', () => {
       expect(component.tumLinkRequired()).toBe(false);
       expect(component.canDeploy()).toBe(true);
       expect(component.getDeployTooltip()).toBe('This will deploy to the server.');
+    });
+  });
+  describe('playbook location', () => {
+    it('disables deploy for a Helios Runner environment without a playbook location', () => {
+      setEnvironment(undefined, { deploymentMethod: 'AGENT', repository });
+
+      expect(component.playbookMissing()).toBe(true);
+      expect(component.canDeploy()).toBe(false);
+      expect(component.getDeployTooltip()).toBe('No Ansible playbook is configured for this Helios Runner environment.');
+      expect(component.playbookGuideLink()).toBe('/repo/5/environment/runner-setup/playbook');
+    });
+
+    it('allows deploy once a playbook location is in effect', () => {
+      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
+
+      expect(component.playbookMissing()).toBe(false);
+      expect(component.canDeploy()).toBe(true);
+    });
+
+    it('does not require a playbook for GitHub environments', () => {
+      setEnvironment(undefined, { deploymentMethod: 'GITHUB' });
+
+      expect(component.playbookMissing()).toBe(false);
+      expect(component.canDeploy()).toBe(true);
+    });
+
+    it('still offers cancel for a running Helios Runner deployment without a playbook location', () => {
+      setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+
+      expect(component.canCancelDeployment()).toBe(true);
+    });
+
+    describe('rendered', () => {
+      beforeEach(async () => {
+        TestBed.resetTestingModule();
+        await TestBed.configureTestingModule({
+          imports: [EnvironmentActionsComponent],
+          providers: [
+            provideZonelessChangeDetection(),
+            provideNoopAnimations(),
+            provideRouter([]),
+            provideQueryClient(queryClient),
+            {
+              provide: KeycloakService,
+              useValue: { isLoggedIn: () => true, getUserGithubId: () => currentGithubId, getPreferredUsername: () => 'test-user', linkIdentityProvider },
+            },
+            { provide: PermissionService, useValue: { hasWritePermission: () => true, isAtLeastMaintainer: () => isMaintainer } },
+          ],
+        }).compileComponents();
+        fixture = TestBed.createComponent(EnvironmentActionsComponent);
+        component = fixture.componentInstance;
+      });
+
+      const deployButton = () =>
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(button => button.textContent?.includes('Deploy')) as HTMLButtonElement | undefined;
+      const hint = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="playbook-missing-hint"]') as HTMLAnchorElement | null;
+
+      it('disables Deploy and links the hint to the playbook guide', async () => {
+        setEnvironment(undefined, {
+          locked: false,
+          deploymentMethod: 'AGENT',
+          repository,
+        });
+        await fixture.whenStable();
+
+        expect(deployButton()?.disabled).toBe(true);
+        expect(hint()?.textContent).toContain('No Ansible playbook configured');
+        expect(hint()?.getAttribute('href')).toBe('/repo/5/environment/runner-setup/playbook');
+      });
+
+      it('shows no hint when a playbook location is in effect', async () => {
+        setEnvironment(undefined, { locked: false, deploymentMethod: 'AGENT', effectivePlaybook: playbook, repository });
+        await fixture.whenStable();
+
+        expect(hint()).toBeNull();
+      });
     });
   });
 });

@@ -92,6 +92,22 @@
     </p-buttongroup>
   </div>
 
+  @if (deployable() && !isDeploymentInProgress() && canUserDeploy() && playbookMissing()) {
+    @if (playbookGuideLink(); as guideLink) {
+      <a
+        [routerLink]="guideLink"
+        class="text-sm underline underline-offset-2 text-muted-color"
+        pTooltip="Set up an Ansible playbook for the Helios Runner"
+        tooltipPosition="top"
+        data-testid="playbook-missing-hint"
+        (click)="$event.stopPropagation()"
+        >No Ansible playbook configured</a
+      >
+    } @else {
+      <span class="text-sm text-muted-color" data-testid="playbook-missing-hint">No Ansible playbook configured</span>
+    }
+  }
+
   <!-- Edit & Disabled Tag -->
   @if (canViewAllEnvironments()) {
     @if (!environment().enabled) {

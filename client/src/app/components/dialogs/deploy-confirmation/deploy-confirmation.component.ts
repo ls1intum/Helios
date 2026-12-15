@@ -10,10 +10,11 @@ import { ButtonModule } from 'primeng/button';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconAlertTriangle, IconInfoCircle, IconServer, IconCloudUpload } from 'angular-tabler-icons/icons';
 import { InputText } from 'primeng/inputtext';
+import { RouterLink } from '@angular/router';
 
 @Component({
   selector: 'app-deploy-confirmation',
-  imports: [SkeletonModule, DialogModule, ButtonModule, NgClass, PrimeTemplate, TablerIconComponent, InputText],
+  imports: [SkeletonModule, DialogModule, ButtonModule, NgClass, PrimeTemplate, TablerIconComponent, InputText, RouterLink],
   providers: [
     provideTablerIcons({
       IconAlertTriangle,
@@ -39,6 +40,12 @@ export class DeployConfirmationComponent {
   commitSha = input<string | undefined>();
   environmentName = computed(() => (this.environment().displayName?.trim() ? this.environment().displayName : (this.environment().name ?? '')));
   isAgentEnvironment = computed(() => this.environment().deploymentMethod === 'AGENT');
+  /** A Helios Runner environment needs a playbook location (environment override or project default). */
+  playbookMissing = computed(() => this.isAgentEnvironment() && !this.environment().effectivePlaybook);
+  playbookGuideLink = computed(() => {
+    const repositoryId = this.environment().repository?.id;
+    return repositoryId === undefined ? null : `/repo/${repositoryId}/environment/runner-setup/playbook`;
+  });
   environmentKind = computed(() => {
     switch (this.environment().type) {
       case 'PRODUCTION':
@@ -94,7 +101,7 @@ export class DeployConfirmationComponent {
   isLoading = computed(() => this.query.isPending() || (this.hasReadinessContext() && this.readinessQuery.isPending()));
   /** The Deploy button stays disabled while loading or until the repo name is typed back exactly (non-test envs). */
   deployDisabled = computed(() => {
-    if (this.isLoading()) {
+    if (this.isLoading() || this.playbookMissing()) {
       return true;
     }
     const nameWithOwner = this.environment().repository?.nameWithOwner;

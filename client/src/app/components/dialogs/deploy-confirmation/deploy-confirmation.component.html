@@ -76,6 +76,18 @@
         </div>
       }
 
+      @if (playbookMissing()) {
+        <div class="mt-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="playbook-missing-hint">
+          <p class="font-semibold">No Ansible playbook configured</p>
+          <p>
+            Set a playbook location for this environment or a project default before deploying with the Helios Runner.
+            @if (playbookGuideLink(); as guideLink) {
+              <a [routerLink]="guideLink" class="underline underline-offset-2" (click)="onCancel()">How to set up a playbook</a>
+            }
+          </p>
+        </div>
+      }
+
       @if (showReadinessWarning()) {
         <div class="mt-4 rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="deployment-readiness-warning" role="alert">
           <div class="flex items-start gap-2">

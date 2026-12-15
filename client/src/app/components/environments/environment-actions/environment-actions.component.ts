@@ -73,7 +73,18 @@ export class EnvironmentActionsComponent {
   // Agent environments require a linked TUM identity (enforced by the Helios server as well).
   readonly tumLinkRequired = computed(() => this.environment().deploymentMethod === 'AGENT' && this.tumIdentityService.linkRequired());
 
-  readonly canDeploy = computed(() => this.canUserDeploy() && !this.tumLinkRequired());
+  // Helios Runner environments need a playbook location (environment override or project default).
+  readonly playbookMissing = computed(() => this.environment().deploymentMethod === 'AGENT' && !this.environment().effectivePlaybook);
+
+  readonly playbookGuideLink = computed(() => {
+    const repositoryId = this.environment().repository?.id;
+    return repositoryId === undefined ? null : `/repo/${repositoryId}/environment/runner-setup/playbook`;
+  });
+
+  // Cancelling a running deployment does not need a playbook location.
+  private readonly canActOnDeployments = computed(() => this.canUserDeploy() && !this.tumLinkRequired());
+
+  readonly canDeploy = computed(() => this.canActOnDeployments() && !this.playbookMissing());
 
   readonly canUnlockShow = computed(
     () => !!(this.isLoggedIn() && (this.environment().lockReservationWillExpireAt !== null || this.isCurrentUserLocked() || this.hasUnlockPermissions()))
@@ -105,6 +116,9 @@ export class EnvironmentActionsComponent {
     }
     if (this.tumLinkRequired()) {
       return 'Link your TUM account to deploy to this environment.';
+    }
+    if (this.playbookMissing()) {
+      return 'No Ansible playbook is configured for this Helios Runner environment.';
     }
     return this.environment().locked ? 'This will deploy to the server.' : 'This will lock the environment then deploy.';
   });
@@ -168,7 +182,7 @@ export class EnvironmentActionsComponent {
   });
 
   readonly canCancelDeployment = computed(() => {
-    if (!this.isDeploymentInProgress() || !this.canDeploy()) {
+    if (!this.isDeploymentInProgress() || !this.canActOnDeployments()) {
       return false;
     }
     // Helios Runner deployments have no GitHub workflow run; they are cancelled by Helios deployment id.

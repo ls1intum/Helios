@@ -231,5 +231,29 @@ describe('DeployConfirmationComponent', () => {
 
       expect(fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]')).toBeNull();
     });
+    it('disables Deploy and links to the playbook guide when no playbook location is in effect', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, type: 'TEST', deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.textContent).toContain('No Ansible playbook configured');
+      expect(hint?.querySelector('a')?.getAttribute('href')).toBe('/repo/1/environment/runner-setup/playbook');
+      expect(component.deployDisabled()).toBe(true);
+    });
+
+    it('allows deploying a Helios Runner environment with a playbook location', async () => {
+      fixture.componentRef.setInput('environment', {
+        ...environment,
+        type: 'TEST',
+        deploymentMethod: 'AGENT',
+        effectivePlaybook: { repository: 'ls1intum/artemis-ansible', branch: 'main', path: 'deploy.yml' },
+      });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]')).toBeNull();
+      expect(component.deployDisabled()).toBe(false);
+    });
   });
 });
