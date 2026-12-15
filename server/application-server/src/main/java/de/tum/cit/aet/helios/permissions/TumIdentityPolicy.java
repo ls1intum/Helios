@@ -22,7 +22,7 @@ public class TumIdentityPolicy {
   private final String idpAlias;
 
   public TumIdentityPolicy(
-      @Value("${helios.deployment.require-tum:true}") boolean required,
+      @Value("${helios.deployment.require-tum:false}") boolean required,
       @Value("${helios.deployment.tum-idp-alias:tum}") String idpAlias) {
     this.required = required;
     this.idpAlias = idpAlias;
