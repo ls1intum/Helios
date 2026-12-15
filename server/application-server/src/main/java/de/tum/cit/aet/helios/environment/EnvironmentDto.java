@@ -190,13 +190,12 @@ public record EnvironmentDto(
       Optional<EnvironmentStatus> latestStatus,
       DeploymentDurationEstimate estimate,
       Boolean agentOnline) {
-    return fromEnvironment(
-        environment, latestUnion, latestStatus, estimate, agentOnline, Optional.empty());
+    return fromEnvironment(environment, latestUnion, latestStatus, estimate, agentOnline, null);
   }
 
   /**
-   * Like above, with the project default playbook location. Without it (the overloads above), the
-   * effective playbook is only the environment's override.
+   * Like above, with the project default playbook location. A null default (the overloads above)
+   * leaves all playbook fields null, so a DTO never shows an effective playbook ignoring it.
    */
   public static EnvironmentDto fromEnvironment(
       Environment environment,
@@ -212,9 +211,12 @@ public record EnvironmentDto(
           EnvironmentDeployment.fromUnion(latestUnion, estimate);
     }
 
-    Optional<PlaybookLocation> playbookOverride = environment.getPlaybookOverride();
+    Optional<PlaybookLocation> playbookOverride =
+        projectDefaultPlaybook == null ? Optional.empty() : environment.getPlaybookOverride();
     Optional<PlaybookLocation> effectivePlaybook =
-        playbookOverride.or(() -> projectDefaultPlaybook);
+        projectDefaultPlaybook == null
+            ? Optional.empty()
+            : playbookOverride.or(() -> projectDefaultPlaybook);
 
     return new EnvironmentDto(
         RepositoryInfoDto.fromRepository(environment.getRepository()),

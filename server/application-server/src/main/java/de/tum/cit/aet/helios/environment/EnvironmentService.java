@@ -182,10 +182,19 @@ public class EnvironmentService {
   }
 
   public List<EnvironmentDto> getEnvironmentsByRepositoryId(Long repositoryId) {
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository
         .findByRepositoryRepositoryIdOrderByCreatedAtDesc(repositoryId)
         .stream()
-        .map(EnvironmentDto::fromEnvironment)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    null,
+                    projectDefault))
         .collect(Collectors.toList());
   }
 
@@ -571,7 +580,18 @@ public class EnvironmentService {
 
     environmentRepository.save(environment);
 
-    return EnvironmentDto.fromEnvironment(environment);
+    return toDto(environment);
+  }
+
+  /** The DTO of an environment without latest deployment or status, with its playbook. */
+  public EnvironmentDto toDto(Environment environment) {
+    return EnvironmentDto.fromEnvironment(
+        environment,
+        LatestDeploymentUnion.none(),
+        Optional.empty(),
+        null,
+        null,
+        projectDefaultPlaybook(environment));
   }
 
   /**
@@ -677,13 +697,7 @@ public class EnvironmentService {
               }
 
               environmentRepository.save(environment);
-              return EnvironmentDto.fromEnvironment(
-                  environment,
-                  LatestDeploymentUnion.none(),
-                  Optional.empty(),
-                  null,
-                  null,
-                  projectDefaultPlaybook(environment));
+              return toDto(environment);
             });
   }
 

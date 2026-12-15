@@ -22,11 +22,13 @@ class EnvironmentPlaybookIT extends HeliosIntegrationTest {
 
   private static final long REPO = 1L;
   private static final long ENV = 11L;
+  private static final long USER = 42L;
 
   @BeforeEach
   void seed() {
     JdbcTemplate jdbc = new JdbcTemplate(dataSource);
     jdbc.execute("TRUNCATE TABLE repository CASCADE");
+    jdbc.execute("TRUNCATE TABLE \"user\" CASCADE");
     jdbc.update(
         "INSERT INTO repository (repository_id, has_issues, has_projects, has_wiki, is_archived, "
             + "is_disabled, is_private, stargazers_count, watchers_count, name_with_owner) "
@@ -107,6 +109,29 @@ class EnvironmentPlaybookIT extends HeliosIntegrationTest {
     mockMvc
         .perform(get("/api/environments/{id}", ENV).header(X_REPOSITORY_ID, String.valueOf(REPO)))
         .andExpect(jsonPath("$.playbookOverride").doesNotExist());
+  }
+
+  @Test
+  void shouldIncludeProjectDefaultInLockResponse() throws Exception {
+    JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+    jdbc.update("UPDATE environment SET type = 'TEST' WHERE id = ?", ENV);
+    jdbc.update(
+        "INSERT INTO \"user\" (id, followers, following, login) VALUES (?, 0, 0, 'alice')",
+        USER);
+
+    mockMvc
+        .perform(
+            put("/api/environments/{id}/lock", ENV)
+                .with(
+                    SecurityMockMvcRequestPostProcessors.jwt()
+                        .jwt(jwt -> jwt.claim("github_id", String.valueOf(USER)))
+                        .authorities(new SimpleGrantedAuthority("ROLE_WRITE")))
+                .with(SecurityMockMvcRequestPostProcessors.csrf())
+                .header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.locked").value(true))
+        .andExpect(jsonPath("$.effectivePlaybook.path").value("default.yml"))
+        .andExpect(jsonPath("$.effectivePlaybookIsDefault").value(true));
   }
 
   private static String override(String repository, String branch, String path) {
