@@ -76,6 +76,22 @@ public record PlaybookLocation(String repository, String branch, String path) {
     return Optional.of(new PlaybookLocation(repo, br, p));
   }
 
+  /**
+   * Validates a location sent in an update whose three keys are not all omitted: all three empty
+   * clears it (empty result); omitting only some keys is rejected, so a stray empty field never
+   * clears a location.
+   *
+   * @throws ResponseStatusException (400) when some keys are null or the location is invalid
+   */
+  public static Optional<PlaybookLocation> ofUpdate(String repository, String branch, String path) {
+    if (repository == null || branch == null || path == null) {
+      throw badRequest(
+          "A playbook location needs a repository, a branch and a path; send all three, "
+              + "or all three empty to clear it");
+    }
+    return of(repository, branch, path);
+  }
+
   /** The playbook file on GitHub. */
   public String htmlUrl() {
     return "https://github.com/" + repository + "/blob/" + branch + "/" + path;

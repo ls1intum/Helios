@@ -22,6 +22,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 class GitRepoSettingsIT extends HeliosIntegrationTest {
 
   private static final long REPO = 1L;
+  private static final String VALID_DEFAULT =
+      "{\"playbookRepository\":\"ls1intum/artemis-ansible\","
+          + "\"playbookBranch\":\"main\",\"playbookPath\":\"deploy.yml\"}";
 
   @BeforeEach
   void seed() {
@@ -113,6 +116,33 @@ class GitRepoSettingsIT extends HeliosIntegrationTest {
             putSettings(
                 "ROLE_MAINTAINER", "{\"playbookRepository\":\"ls1intum/artemis-ansible\"}"))
         .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void shouldRejectStrayEmptyFieldInsteadOfClearing() throws Exception {
+    mockMvc
+        .perform(putSettings("ROLE_MAINTAINER", VALID_DEFAULT))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(putSettings("ROLE_MAINTAINER", "{\"playbookRepository\":\"\"}"))
+        .andExpect(status().isBadRequest());
+
+    mockMvc
+        .perform(get("/api/settings/{id}/settings", REPO))
+        .andExpect(jsonPath("$.playbookRepository").value("ls1intum/artemis-ansible"));
+  }
+
+  @Test
+  void shouldRejectInvalidProjectDefault() throws Exception {
+    mockMvc
+        .perform(
+            putSettings(
+                "ROLE_MAINTAINER",
+                "{\"playbookRepository\":\"ls1intum/artemis-ansible\","
+                    + "\"playbookBranch\":\"main\",\"playbookPath\":\"../x.yml\"}"))
+        .andExpect(status().isBadRequest());
+    assertSettingsRowCount(new JdbcTemplate(dataSource), 0);
   }
 
   @Test

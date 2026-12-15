@@ -112,6 +112,32 @@ class EnvironmentPlaybookIT extends HeliosIntegrationTest {
   }
 
   @Test
+  void shouldRejectStrayEmptyFieldInsteadOfClearing() throws Exception {
+    mockMvc
+        .perform(update(override("ls1intum/other", "main", "env.yml")))
+        .andExpect(status().isOk());
+
+    mockMvc
+        .perform(update(",\"playbookOverride\":{\"repository\":\"\"}"))
+        .andExpect(status().isBadRequest());
+
+    mockMvc
+        .perform(get("/api/environments/{id}", ENV).header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(jsonPath("$.playbookOverride.repository").value("ls1intum/other"));
+  }
+
+  @Test
+  void shouldRejectInvalidOverride() throws Exception {
+    mockMvc
+        .perform(update(override("ls1intum/other", "main", "../x.yml")))
+        .andExpect(status().isBadRequest());
+
+    mockMvc
+        .perform(get("/api/environments/{id}", ENV).header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(jsonPath("$.playbookOverride").doesNotExist());
+  }
+
+  @Test
   void shouldIncludeProjectDefaultInLockResponse() throws Exception {
     JdbcTemplate jdbc = new JdbcTemplate(dataSource);
     jdbc.update("UPDATE environment SET type = 'TEST' WHERE id = ?", ENV);

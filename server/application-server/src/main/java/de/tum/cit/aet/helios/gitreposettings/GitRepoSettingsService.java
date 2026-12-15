@@ -97,12 +97,12 @@ public class GitRepoSettingsService {
       gitRepoSettings.setLockReservationThreshold(gitRepoSettingsDto.lockReservationThreshold());
     }
     // Playbook default: all three keys omitted leaves it unchanged; otherwise the three fields
-    // replace it together (all empty clears it).
+    // replace it together (all empty clears it; only some keys present is a 400).
     if (gitRepoSettingsDto.playbookRepository() != null
         || gitRepoSettingsDto.playbookBranch() != null
         || gitRepoSettingsDto.playbookPath() != null) {
       Optional<PlaybookLocation> playbook =
-          PlaybookLocation.of(
+          PlaybookLocation.ofUpdate(
               gitRepoSettingsDto.playbookRepository(),
               gitRepoSettingsDto.playbookBranch(),
               gitRepoSettingsDto.playbookPath());

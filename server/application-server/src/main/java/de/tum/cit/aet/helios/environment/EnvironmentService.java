@@ -703,7 +703,8 @@ public class EnvironmentService {
 
   /**
    * Applies the playbook override of an update: null (or all fields null) leaves it unchanged, all
-   * fields empty clear it, otherwise all three are validated and replace it together.
+   * fields empty clear it, otherwise all three are validated and replace it together (a mix of
+   * null and set fields is rejected).
    */
   private void updatePlaybookOverride(
       Environment environment, EnvironmentDto.PlaybookLocationDto override) {
@@ -714,7 +715,7 @@ public class EnvironmentService {
       return;
     }
     Optional<PlaybookLocation> playbook =
-        PlaybookLocation.of(override.repository(), override.branch(), override.path());
+        PlaybookLocation.ofUpdate(override.repository(), override.branch(), override.path());
     environment.setPlaybookRepository(playbook.map(PlaybookLocation::repository).orElse(null));
     environment.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
     environment.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
