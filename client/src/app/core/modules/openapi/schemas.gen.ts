@@ -782,6 +782,10 @@ export const JobLogRequestSchema = {
         type: 'string',
       },
     },
+    phase: {
+      type: 'string',
+      enum: ['RUNNING'],
+    },
   },
 } as const;
 

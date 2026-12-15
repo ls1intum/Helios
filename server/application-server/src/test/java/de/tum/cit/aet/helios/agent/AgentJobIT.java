@@ -364,6 +364,64 @@ class AgentJobIT extends HeliosIntegrationTest {
     assertThat(statusOf(id)).isEqualTo("CANCELLED");
   }
 
+  // ---- progress ----
+
+  @Test
+  void phases_setStepTimestampsAndDurations() throws Exception {
+    long id = insertDeployment(ENV_1, "QUEUED");
+    poll(token1).andExpect(status().isOk());
+    assertThat(timestamp(id, "workflow_started_at")).isNotNull();
+    assertThat(timestamp(id, "deploy_job_started_at")).isNull();
+
+    log(token1, id, "[\"preparing\"]").andExpect(status().isOk());
+    assertThat(timestamp(id, "deploy_job_started_at")).isNull();
+
+    mockMvc
+        .perform(
+            post("/api/agent/jobs/{id}/log", id)
+                .header("Authorization", "Bearer " + token1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lines\":[],\"phase\":\"RUNNING\"}"))
+        .andExpect(status().isOk());
+    OffsetDateTime deployStarted = timestamp(id, "deploy_job_started_at");
+    assertThat(deployStarted).isNotNull();
+    assertThat(durationOf(id, "pre_deploy_duration_seconds")).isNotNull();
+
+    mockMvc
+        .perform(
+            post("/api/agent/jobs/{id}/log", id)
+                .header("Authorization", "Bearer " + token1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lines\":[],\"phase\":\"RUNNING\"}"))
+        .andExpect(status().isOk());
+    assertThat(timestamp(id, "deploy_job_started_at")).isEqualTo(deployStarted);
+
+    reportStatus(token1, id, "DEPLOYMENT_SUCCESS").andExpect(status().isOk());
+    assertThat(durationOf(id, "deploy_duration_seconds")).isNotNull();
+  }
+
+  @Test
+  void log_unknownPhase_returns400() throws Exception {
+    long id = runningJob();
+    mockMvc
+        .perform(
+            post("/api/agent/jobs/{id}/log", id)
+                .header("Authorization", "Bearer " + token1)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"lines\":[],\"phase\":\"bogus\"}"))
+        .andExpect(status().isBadRequest());
+  }
+
+  private OffsetDateTime timestamp(long id, String column) {
+    return jdbc.queryForObject(
+        "SELECT " + column + " FROM helios_deployment WHERE id = ?", OffsetDateTime.class, id);
+  }
+
+  private Integer durationOf(long id, String column) {
+    return jdbc.queryForObject(
+        "SELECT " + column + " FROM helios_deployment WHERE id = ?", Integer.class, id);
+  }
+
   // ---- contact tracking ----
 
   @Test

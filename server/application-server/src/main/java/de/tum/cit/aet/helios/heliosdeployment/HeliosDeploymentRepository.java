@@ -91,13 +91,16 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
               + "  SELECT pre_deploy_duration_seconds, deploy_duration_seconds "
               + "  FROM helios_deployment "
               + "  WHERE environment_id = :environmentId "
+              + "    AND deployment_method = :deploymentMethod "
               + "    AND status = 'DEPLOYMENT_SUCCESS' "
               + "    AND pre_deploy_duration_seconds IS NOT NULL "
               + "  ORDER BY created_at DESC "
               + "  LIMIT 15"
               + ") sub",
       nativeQuery = true)
-  List<Object[]> findMedianDurationsByEnvironmentId(@Param("environmentId") Long environmentId);
+  List<Object[]> findMedianDurationsByEnvironmentId(
+      @Param("environmentId") Long environmentId,
+      @Param("deploymentMethod") String deploymentMethod);
 
   /**
    * Finds deployments that are stuck in incomplete state for more than the specified duration.

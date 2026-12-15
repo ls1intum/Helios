@@ -17,13 +17,17 @@ public final class DeploymentTimerMapper {
   private static final int BRANCH_PRE_DEPLOY_DEFAULT_SECONDS = 11 * 60;
   private static final int DEPLOY_DEFAULT_SECONDS = 4 * 60;
   private static final int MIN_HISTORICAL_ESTIMATE_SECONDS = 30;
+  // Helios Runner: PRE-DEPLOYMENT is only the agent updating its deployment repository (no build).
+  private static final int AGENT_PRE_DEPLOY_DEFAULT_SECONDS = 15;
+  private static final int AGENT_DEPLOY_DEFAULT_SECONDS = 5 * 60;
+  private static final int AGENT_MIN_HISTORICAL_ESTIMATE_SECONDS = 5;
 
   private DeploymentTimerMapper() {}
 
   public static DeploymentTimerDto fromUnion(
       LatestDeploymentUnion union, DeploymentDurationEstimate estimate) {
     int preDeployEstimate = resolvePreDeployEstimateSeconds(union, estimate);
-    int deployEstimate = resolveDeployEstimateSeconds(estimate);
+    int deployEstimate = resolveDeployEstimateSeconds(union, estimate);
     OffsetDateTime workflowStartedAt = union.getWorkflowStartedAt();
     OffsetDateTime deployJobStartedAt = union.getDeployJobStartedAt();
     OffsetDateTime totalStartedAt =
@@ -197,22 +201,36 @@ public final class DeploymentTimerMapper {
         estimate != null && estimate.medianPreDeployDurationSeconds() != null
             ? (int) Math.round(estimate.medianPreDeployDurationSeconds())
             : null;
+    boolean agent = isAgent(union);
     if (historicalEstimate != null && historicalEstimate > 0) {
-      return Math.max(historicalEstimate, MIN_HISTORICAL_ESTIMATE_SECONDS);
+      return Math.max(historicalEstimate, minHistoricalEstimateSeconds(agent));
+    }
+    if (agent) {
+      return AGENT_PRE_DEPLOY_DEFAULT_SECONDS;
     }
     return union.getPullRequestNumber() != null || union.getPullRequestName() != null
         ? PULL_REQUEST_PRE_DEPLOY_DEFAULT_SECONDS
         : BRANCH_PRE_DEPLOY_DEFAULT_SECONDS;
   }
 
-  private static int resolveDeployEstimateSeconds(DeploymentDurationEstimate estimate) {
+  private static int resolveDeployEstimateSeconds(
+      LatestDeploymentUnion union, DeploymentDurationEstimate estimate) {
     Integer historicalEstimate =
         estimate != null && estimate.medianDeployDurationSeconds() != null
             ? (int) Math.round(estimate.medianDeployDurationSeconds())
             : null;
+    boolean agent = isAgent(union);
     if (historicalEstimate != null && historicalEstimate > 0) {
-      return Math.max(historicalEstimate, MIN_HISTORICAL_ESTIMATE_SECONDS);
+      return Math.max(historicalEstimate, minHistoricalEstimateSeconds(agent));
     }
-    return DEPLOY_DEFAULT_SECONDS;
+    return agent ? AGENT_DEPLOY_DEFAULT_SECONDS : DEPLOY_DEFAULT_SECONDS;
+  }
+
+  private static boolean isAgent(LatestDeploymentUnion union) {
+    return union.isHeliosDeployment() && union.getHeliosDeployment().isAgentDeployment();
+  }
+
+  private static int minHistoricalEstimateSeconds(boolean agent) {
+    return agent ? AGENT_MIN_HISTORICAL_ESTIMATE_SECONDS : MIN_HISTORICAL_ESTIMATE_SECONDS;
   }
 }

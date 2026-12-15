@@ -2322,6 +2322,10 @@ components:
           type: array
           items:
             type: string
+        phase:
+          type: string
+          enum:
+          - RUNNING
     PaginatedWorkflowRunsResponse:
       type: object
       properties:

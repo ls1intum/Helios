@@ -56,6 +56,6 @@ public class AgentController {
       @RequestAttribute(AgentAuthFilter.AGENT_ATTRIBUTE) Agent agent,
       @PathVariable Long id,
       @RequestBody JobLogRequest request) {
-    return ResponseEntity.ok(jobService.appendLog(agent, id, request.lines()));
+    return ResponseEntity.ok(jobService.appendLog(agent, id, request.lines(), request.phase()));
   }
 }

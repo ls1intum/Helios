@@ -42,7 +42,7 @@ var shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 type Client interface {
 	Poll(ctx context.Context) (*api.Job, error)
 	PostStatus(ctx context.Context, jobID int64, status string) (bool, error)
-	PostLog(ctx context.Context, jobID int64, lines []string) (bool, error)
+	PostLog(ctx context.Context, jobID int64, lines []string, phase string) (bool, error)
 }
 
 // RunFunc runs one job; runner.Run in production.
@@ -205,11 +205,12 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 		l.logf("job %d: %s", job.JobID, msg)
 		buf.Add("[helios-agent] " + msg)
 		buf.Add(fmt.Sprintf("[helios-agent] finished: %s", api.StatusFailed))
-		l.finish(ctx, job.JobID, buf, api.StatusFailed)
+		l.finish(ctx, job.JobID, buf, api.StatusFailed, "")
 		return
 	}
 	status := l.execute(ctx, job, env, buf, prep)
-	l.finish(ctx, job.JobID, buf, status)
+	// PhaseRunning also here: a playbook that ends before the first log tick still had a DEPLOYMENT step.
+	l.finish(ctx, job.JobID, buf, status, api.PhaseRunning)
 }
 
 // prepared is the outcome of the prepare step.
@@ -269,7 +270,7 @@ func (l *agentLoop) reject(ctx context.Context, jobID int64, buf *runner.LogBuff
 	msg := "rejected: " + reason + "; nothing was executed"
 	l.logf("job %d: %s", jobID, msg)
 	buf.Add("[helios-agent] " + msg)
-	l.finish(ctx, jobID, buf, api.StatusFailed)
+	l.finish(ctx, jobID, buf, api.StatusFailed, "")
 }
 
 // execute runs the playbook while sending log batches and heartbeats, and
@@ -323,7 +324,7 @@ wait:
 			if abandoned || now.Before(nextAttempt) {
 				continue
 			}
-			sent, cancel, err := l.sendLogs(ctx, job.JobID, buf, now.Sub(lastSend) >= l.opts.HeartbeatInterval)
+			sent, cancel, err := l.sendLogs(ctx, job.JobID, buf, now.Sub(lastSend) >= l.opts.HeartbeatInterval, api.PhaseRunning)
 			if sent {
 				lastSend = now
 			}
@@ -380,8 +381,8 @@ wait:
 // heartbeat when there is nothing to send and one is due. Retryable failures
 // put the batch back. Batches Helios rejects as malformed or too large are
 // dropped. It reports whether anything reached Helios and whether a cancel
-// was requested.
-func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBuffer, heartbeat bool) (sent, cancel bool, err error) {
+// was requested. Every request carries phase (see api.PhaseRunning).
+func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBuffer, heartbeat bool, phase string) (sent, cancel bool, err error) {
 	for {
 		batch := buf.Take(runner.MaxBatchBytes)
 		if batch == nil {
@@ -390,7 +391,7 @@ func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBu
 			}
 			batch = []string{}
 		}
-		c, err := l.client.PostLog(ctx, jobID, batch)
+		c, err := l.client.PostLog(ctx, jobID, batch, phase)
 		switch {
 		case err == nil:
 			sent = true
@@ -419,9 +420,9 @@ const maxFinalLogFailures = 5
 // arrive first: Helios ignores log lines for a job that is no longer running.
 // A log that Helios keeps answering with a server error is discarded after
 // maxFinalLogFailures attempts, so it cannot hold back the status.
-func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuffer, status string) {
+func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuffer, status, phase string) {
 	if ctx.Err() != nil {
-		l.finishOnShutdown(jobID, buf, status)
+		l.finishOnShutdown(jobID, buf, status, phase)
 		return
 	}
 	var (
@@ -429,7 +430,7 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 		logFailures int
 	)
 	for {
-		_, _, err := l.sendLogs(ctx, jobID, buf, false)
+		_, _, err := l.sendLogs(ctx, jobID, buf, false, phase)
 		var se *api.StatusError
 		switch {
 		case err == nil || ctx.Err() != nil:
@@ -445,7 +446,7 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 					jobID, logFailures, err, n)
 				// One attempt to leave a trace in the job log; its outcome does not matter.
 				_, _ = l.client.PostLog(ctx, jobID, []string{fmt.Sprintf(
-					"[helios-agent] %d log lines were discarded because Helios failed to store them", n)})
+					"[helios-agent] %d log lines were discarded because Helios failed to store them", n)}, phase)
 				err = nil
 			}
 		}
@@ -458,7 +459,7 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 		if !api.Retryable(err) || ctx.Err() != nil {
 			if ctx.Err() != nil {
 				// Shut down while retrying: one last bounded attempt.
-				l.finishOnShutdown(jobID, buf, status)
+				l.finishOnShutdown(jobID, buf, status, phase)
 				return
 			}
 			l.logf("job %d: giving up reporting %s: %v", jobID, status, err)
@@ -467,7 +468,7 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 		backoff = l.nextBackoff(backoff)
 		l.logf("job %d: Helios unreachable (%v); retrying to report %s in %v", jobID, err, status, backoff)
 		if !l.sleep(ctx, backoff) {
-			l.finishOnShutdown(jobID, buf, status)
+			l.finishOnShutdown(jobID, buf, status, phase)
 			return
 		}
 	}
@@ -486,12 +487,12 @@ func discard(buf *runner.LogBuffer) int {
 // ShutdownTimeout so that Helios does not have to wait for the silence
 // timeout. The remaining log gets at most half of the budget: the terminal
 // status matters more and is attempted even if the log could not be sent.
-func (l *agentLoop) finishOnShutdown(jobID int64, buf *runner.LogBuffer, status string) {
+func (l *agentLoop) finishOnShutdown(jobID int64, buf *runner.LogBuffer, status, phase string) {
 	budget, cancel := context.WithTimeout(context.Background(), l.opts.ShutdownTimeout)
 	defer cancel()
 
 	logCtx, cancelLog := context.WithTimeout(budget, l.opts.ShutdownTimeout/2)
-	_, _, err := l.sendLogs(logCtx, jobID, buf, false)
+	_, _, err := l.sendLogs(logCtx, jobID, buf, false, phase)
 	cancelLog()
 	if err != nil {
 		l.logf("job %d: shutting down; could not send the remaining log (%v)", jobID, err)

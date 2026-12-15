@@ -529,7 +529,9 @@ configuration has no ``vault`` section.
 #. Verify:
 
    - **Deploy:** a deployment goes *queued*, *in progress*, *success* with a live log, and the log
-     names the deployment repository revision.
+     names the deployment repository revision. The progress shows *Pre-deployment* while the agent
+     updates its deployment repository and *Deployment* while the playbook runs; the time estimates
+     come from earlier Helios Runner deployments of the environment.
    - **Cancel:** cancelling a running deployment stops the playbook and ends in ``CANCELLED``.
    - **Approval:** with required reviewers (explicit users), nothing starts before approval, and a
      decline cancels.

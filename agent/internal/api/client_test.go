@@ -147,10 +147,16 @@ func TestPostLog_emptyListIsSentAsArray(t *testing.T) {
 		io.WriteString(w, `{"cancelRequested":false}`)
 	}))
 	defer srv.Close()
-	if _, err := New(srv.URL, "agt-1-s", srv.Client()).PostLog(context.Background(), 9, nil); err != nil {
+	if _, err := New(srv.URL, "agt-1-s", srv.Client()).PostLog(context.Background(), 9, nil, ""); err != nil {
 		t.Fatalf("PostLog: %v", err)
 	}
 	if raw != `{"lines":[]}` {
+		t.Fatalf("body = %s", raw)
+	}
+	if _, err := New(srv.URL, "agt-1-s", srv.Client()).PostLog(context.Background(), 9, nil, PhaseRunning); err != nil {
+		t.Fatalf("PostLog: %v", err)
+	}
+	if raw != `{"lines":[],"phase":"RUNNING"}` {
 		t.Fatalf("body = %s", raw)
 	}
 }

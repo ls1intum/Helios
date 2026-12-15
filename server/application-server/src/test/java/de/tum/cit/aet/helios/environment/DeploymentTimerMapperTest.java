@@ -142,6 +142,34 @@ class DeploymentTimerMapperTest {
     assertEquals(StepMode.NONE, timer.steps().get(0).mode());
   }
 
+  @Test
+  void agentDeploymentWithoutHistoryUsesRunnerDefaults() {
+    HeliosDeployment deployment = deployment(HeliosDeployment.Status.IN_PROGRESS);
+    deployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    deployment.setWorkflowStartedAt(WORKFLOW_STARTED_AT);
+
+    DeploymentTimerDto timer =
+        DeploymentTimerMapper.fromUnion(LatestDeploymentUnion.heliosDeployment(deployment), null);
+
+    assertEquals(Integer.valueOf(15), timer.steps().get(0).estimateSeconds());
+    assertEquals(Integer.valueOf(300), timer.steps().get(1).estimateSeconds());
+  }
+
+  @Test
+  void agentDeploymentKeepsShortHistoricalPreDeployEstimate() {
+    HeliosDeployment deployment = deployment(HeliosDeployment.Status.IN_PROGRESS);
+    deployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+    deployment.setWorkflowStartedAt(WORKFLOW_STARTED_AT);
+
+    DeploymentTimerDto timer =
+        DeploymentTimerMapper.fromUnion(
+            LatestDeploymentUnion.heliosDeployment(deployment),
+            new DeploymentDurationEstimate(8.0, 200.0));
+
+    assertEquals(Integer.valueOf(8), timer.steps().get(0).estimateSeconds());
+    assertEquals(Integer.valueOf(200), timer.steps().get(1).estimateSeconds());
+  }
+
   private HeliosDeployment deployment(HeliosDeployment.Status status) {
     HeliosDeployment deployment = new HeliosDeployment();
     deployment.setId(1L);

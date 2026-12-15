@@ -29,6 +29,7 @@ const goodSha = "0123456789abcdef0123456789abcdef01234567"
 type logCall struct {
 	JobID int64
 	Lines []string
+	Phase string
 }
 
 type fakeHelios struct {
@@ -141,7 +142,10 @@ func (f *fakeHelios) handle(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, how)
 			return
 		}
-		var body struct{ Lines []string }
+		var body struct {
+			Lines []string
+			Phase string
+		}
 		if err := json.Unmarshal(raw, &body); err != nil {
 			f.t.Errorf("bad log body %s", raw)
 		}
@@ -149,7 +153,7 @@ func (f *fakeHelios) handle(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("lines must be an array, got %s", raw)
 		}
 		id := jobID(r.URL.Path)
-		f.logs = append(f.logs, logCall{id, body.Lines})
+		f.logs = append(f.logs, logCall{id, body.Lines, body.Phase})
 		f.events = append(f.events, fmt.Sprintf("log:%d:%d", id, len(body.Lines)))
 		fmt.Fprintf(w, `{"cancelRequested":%v}`, f.cancelRequested.Load())
 	default:
@@ -285,6 +289,31 @@ func TestLoop_unknownEnvironment_postsFailed(t *testing.T) {
 	waitFor(t, "FAILED status", hasStatus(f, "1:FAILED"))
 	if !containsLine(f.allLogLines(1), "allow-list") {
 		t.Fatalf("expected a log line explaining the rejection, got %q", f.allLogLines(1))
+	}
+}
+
+func TestLoop_reportsRunningPhaseOnlyOnceThePlaybookRuns(t *testing.T) {
+	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		logf("ok")
+		return runner.Success, nil
+	}
+	f := newFakeHelios(t,
+		api.Job{JobID: 1, EnvironmentName: "env-unknown", CommitSha: goodSha},
+		api.Job{JobID: 2, EnvironmentName: "env-a", CommitSha: goodSha})
+	start(t, testConfig(t), f, fastOptions(run))
+	waitFor(t, "success of job 2", hasStatus(f, "2:"+api.StatusSuccess))
+	_, logs, _, _, _ := f.snapshot()
+	running := false
+	for _, c := range logs {
+		switch {
+		case c.JobID == 1 && c.Phase != "":
+			t.Fatalf("rejected job reported phase %q", c.Phase)
+		case c.JobID == 2 && c.Phase == api.PhaseRunning:
+			running = true
+		}
+	}
+	if !running {
+		t.Fatalf("job 2 never reported %s: %+v", api.PhaseRunning, logs)
 	}
 }
 

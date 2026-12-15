@@ -2,6 +2,7 @@ package de.tum.cit.aet.helios.agent;
 
 import de.tum.cit.aet.helios.agent.dto.CancelFlagResponse;
 import de.tum.cit.aet.helios.agent.dto.JobDto;
+import de.tum.cit.aet.helios.agent.dto.JobLogRequest;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
@@ -10,6 +11,7 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -74,6 +76,8 @@ public class AgentJobService {
             deployment -> {
               deployment.setStatus(HeliosDeployment.Status.IN_PROGRESS);
               deployment.setAgent(agentRepository.getReferenceById(agent.getId()));
+              // The PRE-DEPLOYMENT step starts: the agent prepares the run.
+              deployment.setWorkflowStartedAt(OffsetDateTime.now());
               return new JobDto(
                   deployment.getId(),
                   deployment.getEnvironment().getName(),
@@ -119,6 +123,10 @@ public class AgentJobService {
       return new CancelFlagResponse(true);
     }
     deployment.setStatus(terminal);
+    if (deployment.getDeployJobStartedAt() != null) {
+      deployment.setDeployDurationSeconds(
+          secondsBetween(deployment.getDeployJobStartedAt(), OffsetDateTime.now()));
+    }
     if (terminal == HeliosDeployment.Status.DEPLOYMENT_SUCCESS) {
       // Targeted updates: the environment is versioned and must not fail on concurrent changes.
       Environment environment = deployment.getEnvironment();
@@ -128,9 +136,13 @@ public class AgentJobService {
     return new CancelFlagResponse(deployment.isCancelRequested());
   }
 
-  /** Appends output of a job owned by {@code agent}; no lines is a heartbeat. */
+  /**
+   * Appends output of a job owned by {@code agent}; no lines is a heartbeat. The first request
+   * with phase RUNNING starts the DEPLOYMENT step.
+   */
   @Transactional
-  public CancelFlagResponse appendLog(Agent agent, Long jobId, List<String> lines) {
+  public CancelFlagResponse appendLog(
+      Agent agent, Long jobId, List<String> lines, JobLogRequest.Phase phase) {
     if (lines == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "lines is required.");
     }
@@ -148,6 +160,13 @@ public class AgentJobService {
     }
     // Keeps the 20-minute staleness rule from marking a long, quiet job UNKNOWN.
     OffsetDateTime now = OffsetDateTime.now();
+    if (phase == JobLogRequest.Phase.RUNNING && deployment.getDeployJobStartedAt() == null) {
+      deployment.setDeployJobStartedAt(now);
+      if (deployment.getWorkflowStartedAt() != null) {
+        deployment.setPreDeployDurationSeconds(
+            secondsBetween(deployment.getWorkflowStartedAt(), now));
+      }
+    }
     OffsetDateTime updated = deployment.getStatusUpdatedAt();
     if (updated == null || updated.isBefore(now.minus(AgentService.LAST_SEEN_WRITE_INTERVAL))) {
       deployment.setStatusUpdatedAt(now);
@@ -167,6 +186,10 @@ public class AgentJobService {
             .map(c -> c.getSeq() + 1)
             .orElse(0);
     saveChunk(deploymentRepository.getReferenceById(deploymentId), next, line);
+  }
+
+  private static int secondsBetween(OffsetDateTime start, OffsetDateTime end) {
+    return (int) Math.max(0, Duration.between(start, end).toSeconds());
   }
 
   /** PostgreSQL text cannot hold NUL characters, so they are replaced before storing. */

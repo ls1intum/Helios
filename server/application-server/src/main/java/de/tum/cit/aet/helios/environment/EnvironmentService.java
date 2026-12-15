@@ -164,15 +164,17 @@ public class EnvironmentService {
   }
 
   /**
-   * Computes median pre-deploy and deploy duration estimates from previous deployments for the
-   * given environment.
+   * Computes median pre-deploy and deploy duration estimates from previous deployments of the
+   * given environment made with its current deployment method (a Helios Runner deployment has no
+   * build, so GitHub durations would mislead).
    *
    * @param environment the environment whose duration estimates should be loaded
    * @return a duration estimate, or {@code null} when no usable historical data exists
    */
   private DeploymentDurationEstimate computeEstimate(Environment environment) {
     List<Object[]> rows =
-        heliosDeploymentRepository.findMedianDurationsByEnvironmentId(environment.getId());
+        heliosDeploymentRepository.findMedianDurationsByEnvironmentId(
+            environment.getId(), environment.getDeploymentMethod().name());
     if (rows == null || rows.isEmpty()) {
       return null;
     }

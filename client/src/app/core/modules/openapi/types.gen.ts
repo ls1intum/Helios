@@ -254,6 +254,7 @@ export type CancelFlagResponse = {
 
 export type JobLogRequest = {
   lines?: Array<string>;
+  phase?: 'RUNNING';
 };
 
 export type PaginatedWorkflowRunsResponse = {

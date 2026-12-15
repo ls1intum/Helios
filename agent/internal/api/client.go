@@ -22,6 +22,11 @@ const (
 	StatusCancelled = "CANCELLED"
 )
 
+// PhaseRunning tells Helios on POST /api/agent/jobs/{id}/log that the
+// playbook is running, which starts the DEPLOYMENT step in Helios. Requests
+// without a phase leave the job in PRE-DEPLOYMENT.
+const PhaseRunning = "RUNNING"
+
 // maxResponseBytes bounds how much of a response body is read.
 const maxResponseBytes = 1 << 20
 
@@ -121,16 +126,23 @@ func (c *Client) PostStatus(ctx context.Context, jobID int64, status string) (bo
 	return resp.CancelRequested, err
 }
 
-// PostLog appends lines to the job log; an empty slice is a heartbeat.
-// It returns whether a cancel was requested.
-func (c *Client) PostLog(ctx context.Context, jobID int64, lines []string) (bool, error) {
+// logRequest is the body of POST /api/agent/jobs/{id}/log.
+type logRequest struct {
+	Lines []string `json:"lines"`
+	Phase string   `json:"phase,omitempty"`
+}
+
+// PostLog appends lines to the job log; an empty slice is a heartbeat. phase
+// is PhaseRunning or "" (still preparing). It returns whether a cancel was
+// requested.
+func (c *Client) PostLog(ctx context.Context, jobID int64, lines []string, phase string) (bool, error) {
 	if lines == nil {
 		lines = []string{}
 	}
 	var resp struct {
 		CancelRequested bool `json:"cancelRequested"`
 	}
-	_, err := c.do(ctx, jobPath(jobID, "log"), map[string][]string{"lines": lines}, true, &resp)
+	_, err := c.do(ctx, jobPath(jobID, "log"), logRequest{Lines: lines, Phase: phase}, true, &resp)
 	return resp.CancelRequested, err
 }
 
