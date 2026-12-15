@@ -19,9 +19,13 @@ Removing the GitHub deployment method is **not** part of this change; it follows
 
 ## Goals
 
-1. Per environment, Helios stores where the playbook is: GitHub repository, branch, playbook path.
-   Maintainers set it on the environment edit page (below "Deployment Method") and on the playbook
-   guide page.
+1. Helios stores where the playbook is (GitHub repository, branch, playbook path) on two levels:
+   - **Project default**, set on the playbook guide page ("Setup Helios Runner"). It applies to every
+     environment of the repository.
+   - **Environment override**, set on the environment edit page (below "Deployment Method"). When
+     set, it replaces the project default for that environment; when empty, the environment uses
+     the default.
+   (Decided by the user on 2026-12-16.)
 2. The runner fetches the repository named by the job, checks out the branch, and runs the playbook,
    but only if the repository is the one its `config.yaml` allows for that environment (decision A).
 3. A "Setup Helios Runner" button left of "Sync Environments" opens a dialog: "Set up a runner VM"
@@ -30,8 +34,8 @@ Removing the GitHub deployment method is **not** part of this change; it follows
    user, Ansible venv, SSH key, binary, config, systemd unit, registration in Helios, assigning
    environments), updated for the new config format.
 5. Playbook guide page: what Helios passes to a playbook, the repository layout expected, a complete
-   example playbook and inventory, and a form to save repository/branch/path per environment.
-6. Deploying an environment set to Helios Runner without a playbook location is blocked with a clear
+   example playbook and inventory, and a form to save the project default (repository/branch/path).
+6. Deploying an environment set to Helios Runner without an effective playbook location is blocked with a clear
    message.
 
 ## Non-goals
@@ -69,21 +73,27 @@ Alternatives considered:
 
 ### Helios (server)
 
-- `environment` gets three nullable columns (migration `V63`): `playbook_repository`
-  (`owner/name`), `playbook_branch`, `playbook_path`.
+- Migration `V63` adds three nullable columns `playbook_repository` (`owner/name`),
+  `playbook_branch`, `playbook_path` to `repository_settings` (project default), to `environment`
+  (override) and to `helios_deployment` (snapshot, below).
+- The effective location of an environment is its override if set, else the project default, else
+  none. The override is all-or-nothing: an environment never mixes fields of both levels.
 - Validation on save (400 on violation):
   - repository: `^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`;
   - branch: `^[A-Za-z0-9._/-]+$`, no `..`, not starting with `-` or `/`;
   - path: relative, `^[A-Za-z0-9._/-]+\.ya?ml$`, no `..` segment, not starting with `/` or `-`.
   - All three set or all three empty. Branch defaults to `main` in the UI only.
-- Editing these fields: same rule as the deployment method (maintainer or above).
-- `EnvironmentDto` exposes the three fields; the update path accepts them.
-- The location is **snapshotted onto the deployment** when it is created (three more columns on
-  `helios_deployment` in the same `V63`), like the `deployment_method` row marker: a change in Helios
+- Editing either level: maintainer or above (the project default through the repository settings
+  update, `@EnforceAtLeastMaintainer`; the override through the environment update, same rule as the
+  deployment method).
+- `GitRepoSettingsDto` exposes and accepts the default; `EnvironmentDto` exposes the override and
+  the effective location (with whether it comes from the default), and the update path accepts the
+  override.
+- The **effective** location is **snapshotted onto the deployment** when it is created, like the `deployment_method` row marker: a change in Helios
   after the deploy click does not alter a queued job. `JobDto` gains `playbookRepository`,
   `playbookBranch`, `playbookPath`, read from that snapshot. (Builder's call, settled in review.)
-- The location is per environment, not per project: one project's environments may use different
-  playbooks. The playbook guide prefills the repository from the project's other environments.
+- Changing the project default affects every environment without an override from the next
+  deployment on; queued deployments keep their snapshot.
 - Deploying (the manual deploy in `DeploymentService`, the only way an AGENT deployment is created)
   an AGENT environment without a playbook location fails with a
   clear 4xx message ("No Ansible playbook is configured for this environment"). Switching the method
@@ -142,10 +152,12 @@ The PRE-DEPLOYMENT/RUNNING phase reporting from the previous change stays.
 - Playbook guide (`runner-setup/playbook`): what a playbook gets (`artifact_ref`, `environment`, the
   inventory group as `--limit`), repository layout, a complete example playbook and `hosts` file
   (based on `artemis-tests-deploy.yml`), what to ask the operator for (SSH access, the
-  `config.yaml` entry), then a table of the repository's environments with a form per environment
-  (repository, branch, path, Save). Only shown editable to maintainers.
-- Environment edit page: three inputs below "Deployment Method" (same visibility), with a link to
-  the playbook guide.
+  `config.yaml` entry), then the **project default** form (repository, branch, path, Save), and a
+  read-only table of the repository's environments showing each one's effective location and
+  whether it is the default or an override, with a link to the environment's edit page.
+- Environment edit page: three override inputs below "Deployment Method" (same visibility). When
+  empty, they show the project default as placeholder and a note "Uses the project default"; a
+  "Use project default" action clears the override. Link to the playbook guide.
 - Deploy button/dialog for an AGENT environment without a playbook location: disabled with a hint
   linking to the playbook guide.
 - Texts in English, matching the existing wording ("Helios Runner", never "frontend"/"backend").
