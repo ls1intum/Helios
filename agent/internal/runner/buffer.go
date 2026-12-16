@@ -22,10 +22,14 @@ const bodyOverhead = 12
 type LogBuffer struct {
 	mu      sync.Mutex
 	lines   []string
-	size    int // sum of len(line)
+	size    int // sum of entrySize(line)
 	max     int
 	dropped int
 }
+
+// entrySize is what a line counts against the limit: its bytes plus one for
+// the entry itself, so that empty lines are bounded too.
+func entrySize(line string) int { return len(line) + 1 }
 
 // NewLogBuffer returns a buffer holding at most maxBytes bytes of lines.
 func NewLogBuffer(maxBytes int) *LogBuffer {
@@ -41,7 +45,7 @@ func (b *LogBuffer) Add(line string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lines = append(b.lines, line)
-	b.size += len(line)
+	b.size += entrySize(line)
 	b.trim()
 }
 
@@ -57,7 +61,7 @@ func (b *LogBuffer) Requeue(lines []string) {
 	merged = append(merged, b.lines...)
 	b.lines = merged
 	for _, l := range lines {
-		b.size += len(l)
+		b.size += entrySize(l)
 	}
 	b.trim()
 }
@@ -65,7 +69,7 @@ func (b *LogBuffer) Requeue(lines []string) {
 func (b *LogBuffer) trim() {
 	drop := 0
 	for b.size > b.max && drop < len(b.lines) {
-		b.size -= len(b.lines[drop])
+		b.size -= entrySize(b.lines[drop])
 		drop++
 	}
 	if drop > 0 {
@@ -109,7 +113,7 @@ func (b *LogBuffer) Take(maxBody int) []string {
 	}
 	n := 0
 	for n < len(b.lines) && add(b.lines[n]) {
-		b.size -= len(b.lines[n])
+		b.size -= entrySize(b.lines[n])
 		n++
 	}
 	b.lines = b.lines[n:]
