@@ -132,31 +132,21 @@ public class DeploymentService {
 
   public void deployToEnvironment(DeployRequest deployRequest) {
     validateDeployRequest(deployRequest);
-    Environment environment = loadEnvironmentWithDeployPermission(deployRequest.environmentId());
-    boolean agentMethod = environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT;
-    AgentDeployPlan agentPlan = null;
-    if (agentMethod) {
+    final Environment environment =
+        loadEnvironmentWithDeployPermission(deployRequest.environmentId());
+    // The method the request is validated for; the row lock refuses the deploy if it changed.
+    final Environment.DeploymentMethod method = environment.getDeploymentMethod();
+    if (method == Environment.DeploymentMethod.AGENT) {
       // Refuse before locking so a rejected request never leaves the environment locked.
-      agentPlan = validateAgentDeployRequest(environment, deployRequest);
-    }
-
-    final Environment target = lockEnvironment(environment);
-    if (agentMethod) {
-      final AgentDeployPlan plan = agentPlan;
+      final AgentDeployPlan plan = validateAgentDeployRequest(environment, deployRequest);
       withEnvironmentRowLock(
-          target,
+          environment.getId(),
+          method,
           () -> {
-            queueAgentDeployment(target, deployRequest, plan);
+            queueAgentDeployment(lockEnvironment(environment), deployRequest, plan);
             return null;
           });
       return;
-    }
-    environment = target;
-    Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
-
-    if (deploymentWorkflow == null) {
-      throw new NoSuchElementException(
-          "No deployment workflow found for environment " + environment.getName());
     }
     // Set the PR associated with the deployment
     Optional<PullRequest> optionalPullRequest =
@@ -165,32 +155,55 @@ public class DeploymentService {
             deployRequest.branchName(),
             deployRequest.commitSha());
 
-    HeliosDeployment heliosDeployment =
+    GitHubDeployStart start =
         withEnvironmentRowLock(
-            target,
-            () ->
-                createHeliosDeployment(
-                    target,
-                    deployRequest,
-                    optionalPullRequest,
-                    HeliosDeployment.Status.WAITING,
-                    null));
-    Map<String, Object> workflowParams = createWorkflowParams(deployRequest, environment);
+            environment.getId(),
+            method,
+            () -> {
+              Environment target = lockEnvironment(environment);
+              Workflow deploymentWorkflow = target.getDeploymentWorkflow();
+              if (deploymentWorkflow == null) {
+                throw new NoSuchElementException(
+                    "No deployment workflow found for environment " + target.getName());
+              }
+              return new GitHubDeployStart(
+                  target,
+                  deploymentWorkflow,
+                  createHeliosDeployment(
+                      target,
+                      deployRequest,
+                      optionalPullRequest,
+                      HeliosDeployment.Status.WAITING,
+                      null));
+            });
+    Map<String, Object> workflowParams = createWorkflowParams(deployRequest, start.environment());
 
+    // Outside the transaction: the row lock is not held during the call to GitHub.
     dispatchWorkflow(
-        environment, deploymentWorkflow, deployRequest, workflowParams, heliosDeployment);
+        start.environment(),
+        start.workflow(),
+        deployRequest,
+        workflowParams,
+        start.deployment());
   }
+
+  /** What the locked part of a GitHub deploy hands to the workflow dispatch. */
+  private record GitHubDeployStart(
+      Environment environment, Workflow workflow, HeliosDeployment deployment) {}
 
   /**
    * Runs {@code create} in a transaction holding the environment's row lock, which a change of the
    * deployment method takes as well. Either the change waits and then sees the new deployment as
    * active, or the deployment waits and is refused because the method it was validated for changed.
+   * {@code create} also takes the application-level lock of a test environment, so a refusal or a
+   * failure while creating leaves that lock unset.
    */
-  private <T> T withEnvironmentRowLock(Environment environment, Supplier<T> create) {
+  private <T> T withEnvironmentRowLock(
+      Long environmentId, Environment.DeploymentMethod validatedMethod, Supplier<T> create) {
     return transactionTemplate.execute(
         status -> {
           environmentRepository
-              .lockIfDeploymentMethod(environment.getId(), environment.getDeploymentMethod())
+              .lockIfDeploymentMethod(environmentId, validatedMethod)
               .orElseThrow(
                   () ->
                       new ResponseStatusException(

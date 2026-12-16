@@ -35,6 +35,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.kohsuke.github.GHRepository;
@@ -444,6 +445,49 @@ class AgentDeployIT extends HeliosIntegrationTest {
                 Long.class,
                 AGENT_ENV))
         .isZero();
+  }
+
+  @Test
+  void deployWhenTheMethodChangesAfterValidation_isRefusedAndLeavesNoLock() {
+    final long testEnv = 14L;
+    jdbc.update(
+        "INSERT INTO environment (id, repository_id, name, enabled, locked, type, "
+            + "deployment_method, version) VALUES (?, ?, 'test-env', true, false, 'TEST', "
+            + "'AGENT', 0)",
+        testEnv,
+        REPO);
+    RepositoryContext.setRepositoryId(String.valueOf(REPO));
+    try {
+      agentService.create("test-runner", Set.of(testEnv));
+    } finally {
+      RepositoryContext.clear();
+    }
+    // The permission check runs after the environment was loaded: switch the method right then.
+    AtomicBoolean switched = new AtomicBoolean();
+    when(authService.hasRole(anyString()))
+        .thenAnswer(
+            i -> {
+              if (switched.compareAndSet(false, true)) {
+                jdbc.update(
+                    "UPDATE environment SET deployment_method = 'GITHUB' WHERE id = ?", testEnv);
+              }
+              return true;
+            });
+
+    assertThatThrownBy(() -> deploy(testEnv, SHA))
+        .isInstanceOfSatisfying(
+            ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM helios_deployment WHERE environment_id = ?",
+                Long.class,
+                testEnv))
+        .isZero();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT locked FROM environment WHERE id = ?", Boolean.class, testEnv))
+        .isFalse();
   }
 
   private static void await(CountDownLatch latch) {
