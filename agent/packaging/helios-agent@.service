@@ -1,0 +1,48 @@
+# One Helios Runner per project (recommended when a VM serves several projects).
+# Install as /etc/systemd/system/helios-agent@.service; the instance name is the
+# project, e.g. helios-agent@artemis. Each runner has its own user
+# helios-agent-<project>, state directory /var/lib/helios-agent-<project> (token,
+# clones, SSH keys) and configuration /etc/helios-agent/<project>/config.yaml, so
+# a playbook of one project cannot use the keys of another.
+# For a single runner on a VM, helios-agent.service is enough.
+[Unit]
+Description=Helios deployment agent for project %i
+Documentation=https://github.com/ls1intum/Helios/blob/staging/docs/admin/agents.rst
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=helios-agent-%i
+Group=helios-agent-%i
+ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/%i/config.yaml
+# For the first start only, provide the enrollment token with a drop-in
+# (systemctl edit helios-agent@<project>):
+#   [Service]
+#   Environment=HELIOS_ENROLLMENT_TOKEN=enr-...
+# Remove the drop-in after the registration.
+
+# If ansible-playbook is installed in a Python venv, put it on the agent's PATH (uncomment and adapt).
+# All runners on the VM can share one venv:
+#Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin
+
+# /var/lib/helios-agent-<project> holds the token file (token_file in config.yaml),
+# the repository clones and the SSH keys of this project's runner.
+StateDirectory=helios-agent-%i
+StateDirectoryMode=0700
+UMask=0077
+
+Restart=on-failure
+RestartSec=10s
+
+# On stop, only the agent receives SIGTERM; it stops the playbook's process
+# group itself and tries to report the job before exiting.
+KillMode=mixed
+TimeoutStopSec=30s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
