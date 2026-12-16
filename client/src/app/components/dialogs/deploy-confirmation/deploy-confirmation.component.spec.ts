@@ -4,10 +4,12 @@ import { By } from '@angular/platform-browser';
 import { DeployConfirmationComponent } from './deploy-confirmation.component';
 import { TestModule } from '@app/test.module';
 import { EnvironmentDeploymentReadinessDto, EnvironmentDto, EnvironmentReviewersDto } from '@app/core/modules/openapi';
+import { PermissionService } from '@app/core/services/permission.service';
 
 describe('DeployConfirmationComponent', () => {
   let component: DeployConfirmationComponent;
   let fixture: ComponentFixture<DeployConfirmationComponent>;
+  let maintainer: boolean;
 
   const environment: EnvironmentDto = {
     id: 1,
@@ -24,9 +26,10 @@ describe('DeployConfirmationComponent', () => {
   };
 
   beforeEach(async () => {
+    maintainer = true;
     await TestBed.configureTestingModule({
       imports: [DeployConfirmationComponent],
-      providers: [importProvidersFrom(TestModule)],
+      providers: [importProvidersFrom(TestModule), { provide: PermissionService, useValue: { isAtLeastMaintainer: () => maintainer } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(DeployConfirmationComponent);
@@ -239,6 +242,18 @@ describe('DeployConfirmationComponent', () => {
       const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
       expect(hint?.textContent).toContain('No Ansible playbook configured');
       expect(hint?.querySelector('a')?.getAttribute('href')).toBe('/repo/1/environment/runner-setup/playbook');
+      expect(component.deployDisabled()).toBe(true);
+    });
+
+    it('asks non-maintainers to contact a maintainer instead of linking the maintainer-only guide', async () => {
+      maintainer = false;
+      fixture.componentRef.setInput('environment', { ...environment, type: 'TEST', deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.querySelector('a')).toBeNull();
+      expect(hint?.textContent).toContain('Ask a maintainer to set the playbook in Setup Helios Runner.');
       expect(component.deployDisabled()).toBe(true);
     });
 

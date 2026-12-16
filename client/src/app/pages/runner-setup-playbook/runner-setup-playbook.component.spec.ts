@@ -16,6 +16,7 @@ describe('RunnerSetupPlaybookComponent', () => {
   const updateSettings = vi.fn();
   const addMessage = vi.fn();
   const originalConfig = client.getConfig();
+  let admin: boolean;
   const settings: GitRepoSettingsDto = {
     lockExpirationThreshold: 60,
     playbookRepository: 'example-org/deployment',
@@ -44,6 +45,7 @@ describe('RunnerSetupPlaybookComponent', () => {
 
   beforeEach(async () => {
     vi.clearAllMocks();
+    admin = true;
     updateSettings.mockImplementation(async () => new Response(JSON.stringify(settings), { headers: { 'Content-Type': 'application/json' } }));
     client.setConfig({
       baseUrl: 'http://localhost',
@@ -66,7 +68,7 @@ describe('RunnerSetupPlaybookComponent', () => {
         provideRouter([]),
         provideQueryClient(queryClient),
         { provide: MessageService, useValue: { add: addMessage } },
-        { provide: PermissionService, useValue: { isAdmin: () => true, isAtLeastMaintainer: () => true } },
+        { provide: PermissionService, useValue: { isAdmin: () => admin, isAtLeastMaintainer: () => true } },
       ],
     }).compileComponents();
     fixture = TestBed.createComponent(RunnerSetupPlaybookComponent);
@@ -87,6 +89,12 @@ describe('RunnerSetupPlaybookComponent', () => {
     const element = input(id);
     element.value = value;
     element.dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+  }
+  async function recreate() {
+    fixture = TestBed.createComponent(RunnerSetupPlaybookComponent);
+    fixture.componentRef.setInput('repositoryId', 3);
+    fixture.detectChanges();
     await fixture.whenStable();
   }
   const row = (environmentId: number) => host().querySelector(`[data-testid="playbook-environment-${environmentId}"]`) as HTMLElement;
@@ -142,5 +150,14 @@ describe('RunnerSetupPlaybookComponent', () => {
 
     expect(row(3).textContent).toContain('Not set');
     expect(row(1).querySelector('a[href="/repo/3/environment/1/edit"]')).toBeTruthy();
+    expect(host().querySelector('[data-testid="playbook-override-note"]')?.textContent).toContain('is set on its edit page');
+  });
+
+  it('does not send non-admins to the admin-only environment edit page', async () => {
+    admin = false;
+    await recreate();
+    expect(host().querySelector('a[href$="/edit"]')).toBeNull();
+    expect(host().textContent).not.toContain('edit page');
+    expect(host().querySelector('[data-testid="playbook-override-note"]')?.textContent).toContain('An admin can set');
   });
 });

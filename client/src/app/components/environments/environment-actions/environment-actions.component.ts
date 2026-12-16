@@ -76,7 +76,11 @@ export class EnvironmentActionsComponent {
   // Helios Runner environments need a playbook location (environment override or project default).
   readonly playbookMissing = computed(() => this.environment().deploymentMethod === 'AGENT' && !this.environment().effectivePlaybook);
 
+  // The playbook guide is for maintainers only.
   readonly playbookGuideLink = computed(() => {
+    if (!this.permissionService.isAtLeastMaintainer()) {
+      return null;
+    }
     const repositoryId = this.environment().repository?.id;
     return repositoryId === undefined ? null : `/repo/${repositoryId}/environment/runner-setup/playbook`;
   });

@@ -1,4 +1,4 @@
-import { Component, computed, input, model, output, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, input, model, output, signal, ChangeDetectionStrategy } from '@angular/core';
 import { EnvironmentDeploymentReadinessDto, EnvironmentDto, EnvironmentReviewersDto, RequiredWorkflowStatusDto } from '@app/core/modules/openapi';
 import { getDeploymentReadinessOptions, getEnvironmentReviewersOptions } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { injectQuery } from '@tanstack/angular-query-experimental';
@@ -11,6 +11,7 @@ import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconAlertTriangle, IconInfoCircle, IconServer, IconCloudUpload } from 'angular-tabler-icons/icons';
 import { InputText } from 'primeng/inputtext';
 import { RouterLink } from '@angular/router';
+import { PermissionService } from '@app/core/services/permission.service';
 
 @Component({
   selector: 'app-deploy-confirmation',
@@ -27,6 +28,8 @@ import { RouterLink } from '@angular/router';
   templateUrl: './deploy-confirmation.component.html',
 })
 export class DeployConfirmationComponent {
+  private permissionService = inject(PermissionService);
+
   /** Input text for the confirmation */
   repoConfirm = signal('');
 
@@ -42,8 +45,12 @@ export class DeployConfirmationComponent {
   isAgentEnvironment = computed(() => this.environment().deploymentMethod === 'AGENT');
   /** A Helios Runner environment needs a playbook location (environment override or project default). */
   playbookMissing = computed(() => this.isAgentEnvironment() && !this.environment().effectivePlaybook);
+  /** The playbook guide is for maintainers only; everyone else is asked to contact one. */
   playbookGuideLink = computed(() => {
     const repositoryId = this.environment().repository?.id;
+    if (!this.permissionService.isAtLeastMaintainer()) {
+      return null;
+    }
     return repositoryId === undefined ? null : `/repo/${repositoryId}/environment/runner-setup/playbook`;
   });
   environmentKind = computed(() => {

@@ -2,8 +2,13 @@
   <div heading>Setup Helios Runner: Playbook</div>
   <div description>
     For environments with the Deployment Method Helios Runner, Helios sends each deployment to a Helios Runner, which runs an Ansible playbook from a GitHub repository. Write the
-    playbook as described below, then set where it is: as project default for all environments, or per environment on its edit page. The VM is set up with the
-    <a [routerLink]="vmGuideLink()" class="underline underline-offset-2">VM guide</a>.
+    playbook as described below, then set where it is: as project default for all environments, or
+    @if (canEditEnvironments()) {
+      per environment on its edit page.
+    } @else {
+      per environment, which an admin can set as an override on the environment.
+    }
+    The VM is set up with the <a [routerLink]="vmGuideLink()" class="underline underline-offset-2">VM guide</a>.
   </div>
 </app-page-heading>
 
@@ -94,7 +99,14 @@
 
   <section class="flex flex-col gap-3">
     <h3 class="text-lg font-semibold">Environments</h3>
-    <p class="text-muted-color">The playbook location each environment uses. An environment's own location (Override) is set on its edit page.</p>
+    <p class="text-muted-color" data-testid="playbook-override-note">
+      The playbook location each environment uses.
+      @if (canEditEnvironments()) {
+        An environment's own location (Override) is set on its edit page.
+      } @else {
+        An admin can set an environment's own location (Override) on the environment.
+      }
+    </p>
     @if (environmentsQuery.isPending()) {
       <p>Loading environments...</p>
     } @else {

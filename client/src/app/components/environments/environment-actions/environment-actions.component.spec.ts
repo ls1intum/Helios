@@ -262,12 +262,20 @@ describe('EnvironmentActionsComponent', () => {
   });
   describe('playbook location', () => {
     it('disables deploy for a Helios Runner environment without a playbook location', () => {
+      isMaintainer = true;
       setEnvironment(undefined, { deploymentMethod: 'AGENT', repository });
 
       expect(component.playbookMissing()).toBe(true);
       expect(component.canDeploy()).toBe(false);
       expect(component.getDeployTooltip()).toBe('No Ansible playbook is configured for this Helios Runner environment.');
       expect(component.playbookGuideLink()).toBe('/repo/5/environment/runner-setup/playbook');
+    });
+
+    it('offers no link to the maintainer-only playbook guide to non-maintainers', () => {
+      isMaintainer = false;
+      setEnvironment(undefined, { deploymentMethod: 'AGENT', repository });
+
+      expect(component.playbookGuideLink()).toBeNull();
     });
 
     it('allows deploy once a playbook location is in effect', () => {
@@ -316,6 +324,7 @@ describe('EnvironmentActionsComponent', () => {
       const hint = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="playbook-missing-hint"]') as HTMLAnchorElement | null;
 
       it('disables Deploy and links the hint to the playbook guide', async () => {
+        isMaintainer = true;
         setEnvironment(undefined, {
           locked: false,
           deploymentMethod: 'AGENT',
@@ -326,6 +335,16 @@ describe('EnvironmentActionsComponent', () => {
         expect(deployButton()?.disabled).toBe(true);
         expect(hint()?.textContent).toContain('No Ansible playbook configured');
         expect(hint()?.getAttribute('href')).toBe('/repo/5/environment/runner-setup/playbook');
+      });
+
+      it('shows the hint without a link to non-maintainers', async () => {
+        isMaintainer = false;
+        setEnvironment(undefined, { locked: false, deploymentMethod: 'AGENT', repository });
+        await fixture.whenStable();
+
+        expect(hint()?.textContent).toContain('No Ansible playbook configured');
+        expect(hint()?.tagName).toBe('SPAN');
+        expect(hint()?.getAttribute('href')).toBeNull();
       });
 
       it('shows no hint when a playbook location is in effect', async () => {
