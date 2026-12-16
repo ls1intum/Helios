@@ -113,6 +113,18 @@ func TestLoad_defaultsRepositoriesDir(t *testing.T) {
 	}
 }
 
+func TestLoad_defaultsRepositoriesDirNextToTokenFile(t *testing.T) {
+	yaml := strings.Replace(validYAML, "repositories_dir: /srv/helios-agent/repositories\n", "", 1)
+	yaml = strings.Replace(yaml, "token_file: /var/lib/helios-agent/token", "token_file: /var/lib/helios-agent-artemis/token", 1)
+	cfg, err := Load(writeConfig(t, yaml))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.RepositoriesDir != "/var/lib/helios-agent-artemis/repositories" {
+		t.Fatalf("RepositoriesDir = %q, want /var/lib/helios-agent-artemis/repositories", cfg.RepositoriesDir)
+	}
+}
+
 func TestLoad_makesRelativeRepositoriesDirAbsolute(t *testing.T) {
 	cfg, err := Load(writeConfig(t, strings.Replace(validYAML,
 		"repositories_dir: /srv/helios-agent/repositories", "repositories_dir: repos", 1)))

@@ -27,7 +27,9 @@ import (
 // DefaultPollInterval is used when poll_interval is not set.
 const DefaultPollInterval = 5 * time.Second
 
-// DefaultRepositoriesDir is used when repositories_dir is not set.
+// DefaultRepositoriesDir is used when neither repositories_dir nor token_file
+// is set; otherwise the default is "repositories" next to the token file, so a
+// per-project runner clones into its own state directory.
 const DefaultRepositoriesDir = "/var/lib/helios-agent/repositories"
 
 // The playbook location syntax, the same on the Helios server.
@@ -219,6 +221,9 @@ func (fc fileConfig) validate() (Config, error) {
 
 	if cfg.RepositoriesDir == "" {
 		cfg.RepositoriesDir = DefaultRepositoriesDir
+		if cfg.TokenFile != "" {
+			cfg.RepositoriesDir = filepath.Join(filepath.Dir(cfg.TokenFile), "repositories")
+		}
 	}
 	if abs, err := filepath.Abs(cfg.RepositoriesDir); err != nil {
 		fail("repositories_dir: %v", err)
