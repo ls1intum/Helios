@@ -20,7 +20,8 @@ vault:
 environments:
   artemis-test1.artemis.cit.tum.de:            # Docker Compose based; must equal the Helios environment name
     repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
-    github_token_file: /etc/helios-agent/github-token  # optional, mode 0600; read access, only for private repositories
+    # Only for private repositories; the file must exist and be readable by the agent:
+    # github_token_file: /etc/helios-agent/github-token  # read access to the repository
     inventory: hosts                           # relative to the repository
     inventory_group: artemistest1              # passed to --limit
     timeout: 20m
