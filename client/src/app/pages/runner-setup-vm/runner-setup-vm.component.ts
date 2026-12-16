@@ -4,15 +4,23 @@ import { CopyBlockComponent } from '@app/components/copy-block/copy-block.compon
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
 import { DividerModule } from 'primeng/divider';
 
-/** The agent's home and state directory (token file, repository clones, SSH keys). */
-const AGENT_HOME = '/var/lib/helios-agent';
+/** The system user of the project's Helios Runner. */
+const AGENT_USER = 'helios-agent-<project>';
+/** Its home and state directory (token file, repository clones, SSH keys). */
+const AGENT_HOME = '/var/lib/helios-agent-<project>';
+/** Its configuration directory (config.yaml, optional GitHub token file). */
+const CONFIG_DIR = '/etc/helios-agent/<project>';
+/** The systemd instance of the project's Helios Runner. */
+const UNIT = 'helios-agent@<project>';
 /** Run a command as the agent user with its HOME, so Ansible and SSH find ~/.ansible and ~/.ssh. */
-const AS_AGENT = `sudo -u helios-agent env HOME=${AGENT_HOME}`;
+const AS_AGENT = `sudo -u ${AGENT_USER} env HOME=${AGENT_HOME}`;
 
 /**
- * Guide for the operator of the VM that runs the Helios Runner. It follows what was done on the test
- * VM: one-line commands (long heredocs break in some terminals), `env HOME=…` instead of `sudo -H`,
- * and `<…>` placeholders. The VM guide contains no secrets.
+ * Guide for the operator of the VM that runs the Helios Runners. A VM runs one Helios Runner per project,
+ * each with its own system user, home, SSH keys, configuration and systemd instance
+ * (`helios-agent@<project>`). The guide is split into what is done once per VM and what is repeated for
+ * every project. It follows what was done on the test VM: one-line commands (long heredocs break in some
+ * terminals), `env HOME=…` instead of `sudo -H`, and `<…>` placeholders. The VM guide contains no secrets.
  */
 @Component({
   selector: 'app-runner-setup-vm',
@@ -25,35 +33,41 @@ export class RunnerSetupVmComponent {
 
   playbookGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/playbook`);
 
-  readonly commands = {
+  /** Done once per VM, shared by all Helios Runners on it. */
+  readonly vmCommands = {
     packages: 'sudo apt-get update && sudo apt-get install -y git python3-venv openssh-client',
-    user: `sudo useradd --system --home-dir ${AGENT_HOME} --create-home --shell /usr/sbin/nologin helios-agent`,
     venv: 'sudo python3 -m venv /opt/helios-agent/venv',
     ansible: 'sudo /opt/helios-agent/venv/bin/pip install ansible',
-    requirementsDownload: 'curl -fsSL -o /tmp/requirements.yml https://raw.githubusercontent.com/<owner>/<repository>/<branch>/requirements.yml',
-    collections: `${AS_AGENT} /opt/helios-agent/venv/bin/ansible-galaxy collection install -r /tmp/requirements.yml`,
-    sshDir: `sudo -u helios-agent mkdir -p -m 700 ${AGENT_HOME}/.ssh`,
-    sshKey: `sudo -u helios-agent ssh-keygen -t ed25519 -N '' -f ${AGENT_HOME}/.ssh/id_<target> -C helios-runner`,
-    sshPublicKey: `sudo cat ${AGENT_HOME}/.ssh/id_<target>.pub`,
-    sshConfig: `printf 'Host <target-host>\\n  User <ssh-user>\\n  IdentityFile ~/.ssh/id_<target>\\n  IdentitiesOnly yes\\n' | sudo -u helios-agent tee -a ${AGENT_HOME}/.ssh/config > /dev/null`,
-    sshConfigMode: `sudo -u helios-agent chmod 600 ${AGENT_HOME}/.ssh/config`,
-    sshHostKey: `${AS_AGENT} ssh <target-host> true`,
-    configDir: 'sudo install -d -m 750 -o root -g helios-agent /etc/helios-agent',
-    tokenFile: 'sudo install -m 640 -o root -g helios-agent /dev/null /etc/helios-agent/github-token',
-    tokenEdit: 'sudoedit /etc/helios-agent/github-token',
     build: 'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/helios-agent-linux-amd64 ./cmd/helios-agent',
     copyBinary: 'scp dist/helios-agent-linux-amd64 <vm-host>:helios-agent',
     installBinary: 'sudo install -m 0755 helios-agent /usr/local/bin/helios-agent',
     version: '/usr/local/bin/helios-agent -version',
-    configFile: 'sudo install -m 640 -o root -g helios-agent /dev/null /etc/helios-agent/config.yaml',
-    configEdit: 'sudoedit /etc/helios-agent/config.yaml',
-    unitEdit: 'sudoedit /etc/systemd/system/helios-agent.service',
-    dropIn: 'sudo systemctl edit helios-agent',
-    start: 'sudo systemctl daemon-reload && sudo systemctl enable --now helios-agent',
-    registrationLog: 'sudo journalctl -u helios-agent -n 50 --no-pager',
-    revert: 'sudo systemctl revert helios-agent && sudo systemctl restart helios-agent',
-    follow: 'sudo journalctl -u helios-agent -f',
-    restart: 'sudo systemctl restart helios-agent',
+    unitEdit: 'sudoedit /etc/systemd/system/helios-agent@.service',
+    configRoot: 'sudo install -d -m 755 -o root -g root /etc/helios-agent',
+  };
+
+  /** Repeated for every project, with `<project>` replaced. */
+  readonly commands = {
+    user: `sudo useradd --system --home-dir ${AGENT_HOME} --create-home --shell /usr/sbin/nologin ${AGENT_USER}`,
+    requirementsDownload: 'curl -fsSL -o /tmp/requirements.yml https://raw.githubusercontent.com/<owner>/<repository>/<branch>/requirements.yml',
+    collections: `${AS_AGENT} /opt/helios-agent/venv/bin/ansible-galaxy collection install -r /tmp/requirements.yml`,
+    sshDir: `sudo -u ${AGENT_USER} mkdir -p -m 700 ${AGENT_HOME}/.ssh`,
+    sshKey: `sudo -u ${AGENT_USER} ssh-keygen -t ed25519 -N '' -f ${AGENT_HOME}/.ssh/id_<target> -C <project>-runner`,
+    sshPublicKey: `sudo cat ${AGENT_HOME}/.ssh/id_<target>.pub`,
+    sshConfig: `printf 'Host <target-host>\\n  User <ssh-user>\\n  IdentityFile ~/.ssh/id_<target>\\n  IdentitiesOnly yes\\n' | sudo -u ${AGENT_USER} tee -a ${AGENT_HOME}/.ssh/config > /dev/null`,
+    sshConfigMode: `sudo -u ${AGENT_USER} chmod 600 ${AGENT_HOME}/.ssh/config`,
+    sshHostKey: `${AS_AGENT} ssh <target-host> true`,
+    configDir: `sudo install -d -m 750 -o root -g ${AGENT_USER} ${CONFIG_DIR}`,
+    tokenFile: `sudo install -m 640 -o root -g ${AGENT_USER} /dev/null ${CONFIG_DIR}/github-token`,
+    tokenEdit: `sudoedit ${CONFIG_DIR}/github-token`,
+    configFile: `sudo install -m 640 -o root -g ${AGENT_USER} /dev/null ${CONFIG_DIR}/config.yaml`,
+    configEdit: `sudoedit ${CONFIG_DIR}/config.yaml`,
+    dropIn: `sudo systemctl edit ${UNIT}`,
+    start: `sudo systemctl daemon-reload && sudo systemctl enable --now ${UNIT}`,
+    registrationLog: `sudo journalctl -u ${UNIT} -n 50 --no-pager`,
+    removeDropIn: `sudo rm -r /etc/systemd/system/${UNIT}.service.d && sudo systemctl daemon-reload && sudo systemctl restart ${UNIT}`,
+    follow: `sudo journalctl -u ${UNIT} -f`,
+    restart: `sudo systemctl restart ${UNIT}`,
   };
 
   readonly configYaml = `helios_url: <helios-url>
@@ -67,47 +81,46 @@ environments:
     inventory_group: <inventory-group>
     timeout: 20m
     # Only for a private playbook repository:
-    # github_token_file: /etc/helios-agent/github-token
+    # github_token_file: ${CONFIG_DIR}/github-token
 `;
 
-  /** A runner serving several projects: one entry per environment, each pinned to one playbook repository. */
+  /** The file of one project (here artemis) with several environments; every other project has its own file. */
   readonly exampleConfigYaml = `environments:
   artemis-test1.artemis.cit.tum.de:
     repository: ls1intum/artemis-ansible
     inventory: hosts
     inventory_group: artemistest1
     timeout: 20m
+  artemis-test2.artemis.cit.tum.de:
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
+    inventory_group: artemistest2
+    timeout: 20m
   artemis-staging1.artemis.cit.tum.de:
     repository: ls1intum/artemis-ansible
     inventory: hosts
     inventory_group: artemis_staging1_nodes
     timeout: 30m
-  <other-environment-name>:
-    repository: <owner>/<private-repository>
-    inventory: inventory/hosts.yml
-    inventory_group: <inventory-group>
-    timeout: 15m
-    github_token_file: /etc/helios-agent/<project>-token
 `;
 
   readonly dropInContent = `[Service]
 Environment=HELIOS_ENROLLMENT_TOKEN=<enrollment-token>
 `;
 
-  /** agent/packaging/helios-agent.service with the Ansible venv on the PATH. */
+  /** agent/packaging/helios-agent@.service with the Ansible venv on the PATH; `%i` is the project. */
   readonly systemdUnit = `[Unit]
-Description=Helios deployment agent
+Description=Helios deployment agent for project %i
 Documentation=https://github.com/ls1intum/Helios/blob/staging/docs/admin/agents.rst
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-User=helios-agent
-Group=helios-agent
-ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/config.yaml
+User=helios-agent-%i
+Group=helios-agent-%i
+ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/%i/config.yaml
 Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin
-StateDirectory=helios-agent
+StateDirectory=helios-agent-%i
 StateDirectoryMode=0700
 UMask=0077
 Restart=on-failure
@@ -127,7 +140,7 @@ WantedBy=multi-user.target
 
   createAgent = computed(
     () =>
-      `curl -sS -X POST <helios-url>/api/agents ${this.repositoryHeaders()} -H "Content-Type: application/json" -d '{"name":"<agent-name>","environmentIds":[<environment-id>]}'`
+      `curl -sS -X POST <helios-url>/api/agents ${this.repositoryHeaders()} -H "Content-Type: application/json" -d '{"name":"<project>-runner","environmentIds":[<environment-id>]}'`
   );
 
   assignEnvironments = computed(

@@ -25,8 +25,26 @@ describe('RunnerSetupVmComponent', () => {
 
   it('should explain how to add an environment later with a restart and an assignment', () => {
     const section: HTMLElement = fixture.nativeElement.querySelector('[data-testid="add-environment"]');
-    expect(section.textContent).toContain('sudo systemctl restart helios-agent');
+    expect(section.textContent).toContain('sudo systemctl restart helios-agent@<project>');
     expect(section.textContent).toContain('/api/agents/<agent-id>/environments');
     expect(section.textContent).toContain('X-Repository-Id: 7');
+  });
+
+  it('should install a systemd template that runs each project as its own user', () => {
+    const section: HTMLElement = fixture.nativeElement.querySelector('[data-testid="systemd-unit"]');
+    expect(section.textContent).toContain('sudoedit /etc/systemd/system/helios-agent@.service');
+    expect(section.textContent).toContain('User=helios-agent-%i');
+    expect(section.textContent).toContain('-config /etc/helios-agent/%i/config.yaml');
+    expect(section.textContent).toContain('StateDirectory=helios-agent-%i');
+  });
+
+  it('should set up each project with its own user, configuration and service instance', () => {
+    const project: HTMLElement = fixture.nativeElement.querySelector('[data-testid="once-per-project"]');
+    expect(project.textContent).toContain('useradd --system --home-dir /var/lib/helios-agent-<project>');
+    expect(project.textContent).toContain('sudo -u helios-agent-<project> env HOME=/var/lib/helios-agent-<project>');
+    expect(project.textContent).toContain('token_file: /var/lib/helios-agent-<project>/token');
+    expect(project.textContent).toContain('sudo systemctl edit helios-agent@<project>');
+    expect(project.textContent).toContain('sudo systemctl enable --now helios-agent@<project>');
+    expect(project.textContent).toContain('sudo rm -r /etc/systemd/system/helios-agent@<project>.service.d');
   });
 });
