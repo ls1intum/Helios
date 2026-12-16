@@ -16,6 +16,10 @@
       block the deployments of another.
     </p>
     <p>
+      A project is one repository in Helios. A Helios Runner is registered for that repository and cannot be assigned environments of another repository; for another repository,
+      register a separate Helios Runner with its own <code>&lt;project&gt;</code> name, even on the same VM.
+    </p>
+    <p>
       The guide has two parts. Do the part <strong>Once per VM</strong> when you set up the VM. Do the part <strong>Once per project</strong> for every project; a new project on an
       existing VM repeats only that part.
     </p>

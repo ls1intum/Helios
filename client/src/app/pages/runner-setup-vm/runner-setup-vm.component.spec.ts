@@ -18,6 +18,12 @@ describe('RunnerSetupVmComponent', () => {
     fixture.detectChanges();
   });
 
+  it('should tie a Helios Runner to the environments of one repository in Helios', () => {
+    const section: HTMLElement = fixture.nativeElement.querySelector('[data-testid="runner-per-project"]');
+    expect(section.textContent).toContain('A project is one repository in Helios');
+    expect(section.textContent).toContain('cannot be assigned environments of another repository');
+  });
+
   it('should explain that environment names must match Helios exactly', () => {
     const fields: HTMLElement = fixture.nativeElement.querySelector('[data-testid="config-fields"]');
     expect(fields.textContent).toContain('exactly as Helios shows it');

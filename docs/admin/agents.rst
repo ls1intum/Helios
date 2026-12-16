@@ -472,7 +472,9 @@ Installing the agent with systemd
 The agent is a single static Go binary, started as ``helios-agent -config <path>``.
 It needs ``git`` and ``ansible-playbook`` on the host (see :ref:`agents-ansible`).
 
-A host runs **one agent per project**. ``<project>`` is a short lower-case name such as ``artemis``
+A host runs **one agent per project**. A project is one repository in Helios: an agent serves the
+environments of one repository only, so another repository needs its own registered agent, also on
+the same host. ``<project>`` is a short lower-case name such as ``artemis``
 (at most 19 characters, so that the user name stays within 32). Each agent has
 
 - the system user ``helios-agent-<project>`` with the home and state directory
