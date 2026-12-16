@@ -37,11 +37,16 @@ public class DeploymentApprovalController {
   private final AuthService authService;
 
   @GetMapping("/pending-approvals")
-  @Transactional(readOnly = true)
+  @Transactional
   public ResponseEntity<List<PendingApprovalDto>> myPendingApprovals() {
     User currentUser = authService.getUserFromGithubId();
     if (currentUser == null) {
       throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "No authenticated user.");
+    }
+    // Requests for a reviewer who had no Helios user yet carry only their login.
+    if (currentUser.getLogin() != null) {
+      approvalRequestRepository.attachUnassignedToReviewer(
+          currentUser.getId(), currentUser.getLogin());
     }
     // Surface both PENDING rows and FAILED_AT_GITHUB rows: the latter are clicks that reached
     // Helios but failed at GitHub (transient 5xx / token exchange) and must remain visible so the
