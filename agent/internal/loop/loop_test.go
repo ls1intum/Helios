@@ -684,24 +684,24 @@ func TestLoop_quietJob_sendsHeartbeat(t *testing.T) {
 }
 
 func TestLoop_cancelFlag_postsCancelled(t *testing.T) {
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		f.cancelRequested.Store(true) // cancelled while the playbook runs
 		logf("working")
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
-	f.cancelRequested.Store(true)
 	start(t, testConfig(t), f, fastOptions(run))
 	waitFor(t, "CANCELLED", hasStatus(f, "3:CANCELLED"))
 }
 
 func TestLoop_cancelFlag_viaHeartbeat(t *testing.T) {
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
-		<-ctx.Done() // silent until cancelled
+		f.cancelRequested.Store(true) // cancelled while the playbook runs
+		<-ctx.Done()                  // silent until cancelled
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
-	f.cancelRequested.Store(true)
 	opts := fastOptions(run)
 	opts.HeartbeatInterval = 20 * time.Millisecond
 	start(t, testConfig(t), f, opts)
@@ -933,16 +933,16 @@ func TestLoop_logFailingForAWhile_isStillDeliveredBeforeStatus(t *testing.T) {
 
 func TestLoop_cancelForJobFinishedInHelios_stopsAndAccepts409(t *testing.T) {
 	stopped := make(chan struct{})
+	f := newFakeHelios(t, testJob(14, "env-a", goodSha))
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		// Helios already failed the job (silence timeout): it asks the agent to stop and
+		// refuses the CANCELLED report with 409.
+		f.cancelRequested.Store(true)
 		logf("working")
 		<-ctx.Done()
 		close(stopped)
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, testJob(14, "env-a", goodSha))
-	// Helios already failed the job (silence timeout): it asks the agent to stop and refuses
-	// the CANCELLED report with 409.
-	f.cancelRequested.Store(true)
 	f.failStatus = []string{"409"}
 	start(t, testConfig(t), f, fastOptions(run))
 	select {

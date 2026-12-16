@@ -214,9 +214,38 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 		l.finish(ctx, job.JobID, buf, api.StatusFailed, "")
 		return
 	}
+	if status, stop := l.checkBeforeRun(ctx, job.JobID, buf); stop {
+		prep.release()
+		buf.Add(fmt.Sprintf("[helios-agent] finished: %s", status))
+		l.finish(ctx, job.JobID, buf, status, "")
+		return
+	}
 	status := l.execute(ctx, job, env, buf, prep)
 	// PhaseRunning also here: a playbook that ends before the first log tick still had a DEPLOYMENT step.
 	l.finish(ctx, job.JobID, buf, status, api.PhaseRunning)
+}
+
+// checkBeforeRun contacts Helios once more, still without a phase, right
+// before the playbook starts: a cancel requested while the repository was
+// fetched must not start Ansible. stop reports that the job ends here with
+// status. If Helios is unreachable the playbook starts anyway; the log ticks
+// during the run keep checking for a cancel.
+func (l *agentLoop) checkBeforeRun(ctx context.Context, jobID int64, buf *runner.LogBuffer) (status string, stop bool) {
+	_, cancel, err := l.sendLogs(ctx, jobID, buf, true, "")
+	switch {
+	case cancel:
+		l.logf("job %d: cancel requested in Helios before the playbook started", jobID)
+		buf.Add("[helios-agent] cancel requested in Helios before the playbook started; nothing was executed")
+		return api.StatusCancelled, true
+	case ctx.Err() != nil:
+		buf.Add("[helios-agent] the agent is shutting down; nothing was executed")
+		return api.StatusFailed, true
+	case err != nil && !api.Retryable(err):
+		l.logf("job %d: Helios rejected the log (%v); not starting the playbook", jobID, err)
+		buf.Add("[helios-agent] Helios rejected the job before the playbook started; nothing was executed")
+		return api.StatusFailed, true
+	}
+	return "", false
 }
 
 // checkPlaybookLocation validates the job's playbook location against the

@@ -199,12 +199,13 @@ func TestLoop_revokesTokenAfterFailedRun(t *testing.T) {
 
 func TestLoop_revokesTokenAfterCancel(t *testing.T) {
 	v := newFakeVault(t)
+	f := newFakeHelios(t, testJob(5, "env-a", goodSha))
 	run := func(ctx context.Context, s runner.RunSpec, logf func(string)) (runner.Result, error) {
+		f.cancelRequested.Store(true) // cancelled while the playbook runs
+		logf("working")
 		<-ctx.Done()
 		return runner.Cancelled, ctx.Err()
 	}
-	f := newFakeHelios(t, testJob(5, "env-a", goodSha))
-	f.cancelRequested.Store(true)
 	start(t, withVault(t, testConfig(t), v), f, fastOptions(run))
 	waitFor(t, "CANCELLED", hasStatus(f, "5:CANCELLED"))
 	revoked := waitRevoked(t, v, 1)
@@ -328,5 +329,30 @@ func TestLoop_tokenEchoedByPlaybook_isRedactedInJobLog(t *testing.T) {
 	}
 	if !containsLine(lines, "debug: VAULT_TOKEN=[redacted] (again: [redacted])") {
 		t.Fatalf("expected the echoed token to be redacted, got %q", lines)
+	}
+}
+
+func TestLoop_cancelRequestedWhilePreparing_postsCancelledWithoutRunning(t *testing.T) {
+	v := newFakeVault(t)
+	f := newFakeHelios(t, testJob(5, "env-a", goodSha))
+	opts := fastOptions(neverRun(t))
+	opts.SyncRepo = func(ctx context.Context, baseDir, repository, branch, tokenFile string) (string, string, error) {
+		f.cancelRequested.Store(true) // cancelled in Helios while the repository is fetched
+		return fakeSync(ctx, baseDir, repository, branch, tokenFile)
+	}
+	start(t, withVault(t, testConfig(t), v), f, opts)
+	waitFor(t, "CANCELLED", hasStatus(f, "5:CANCELLED"))
+	revoked := waitRevoked(t, v, 1)
+	if _, issued, _ := v.snapshot(); len(issued) != 1 || len(revoked) != 1 || revoked[0] != issued[0] {
+		t.Fatalf("issued %q, revoked %q: want the prepared token revoked once", issued, revoked)
+	}
+	if lines := f.allLogLines(5); !containsLine(lines, "nothing was executed") {
+		t.Fatalf("expected the log to say nothing was executed, got %q", lines)
+	}
+	_, logs, _, _, _ := f.snapshot()
+	for _, c := range logs {
+		if c.Phase != "" {
+			t.Fatalf("a job cancelled before the playbook started reported phase %q", c.Phase)
+		}
 	}
 }
