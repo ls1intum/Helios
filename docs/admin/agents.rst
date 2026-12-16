@@ -108,8 +108,9 @@ Before you create the first agent, make sure you have:
 - a **playbook repository** (see below),
 - optionally an **AppRole** in AET Vault for each agent, created by a Vault policy administrator
   (only if the playbooks read secrets from Vault, see :ref:`agents-vault`),
-- a Linux host in the AET VPN for the agent, with ``git`` and Ansible installed (see
-  :ref:`agents-ansible`), the SSH key for the target VMs, and network access to Helios, Vault, the target VMs and GitHub,
+- a Linux host in the AET VPN for the agents (one agent per project, see :ref:`agents-systemd`),
+  with ``git`` and Ansible installed (see :ref:`agents-ansible`), the SSH keys for the target VMs,
+  and network access to Helios, Vault, the target VMs and GitHub,
 - repository admin permission in Helios,
 - for production use: the TUM identity provider in Keycloak (see :ref:`agents-tum`).
 
@@ -128,10 +129,10 @@ This way, developers who can push to an application cannot change how it is depl
   longer than five minutes), the job ends as ``FAILED`` and nothing is executed.
 - A **public** repository needs no credential. For a **private** repository set ``github_token_file``
   of the environment to a file with a GitHub token that has read access to the repository. The file
-  must exist and be readable by the agent user, e.g. mode ``0640``, owner ``root``, group
-  ``helios-agent``. The agent hands the token to ``git`` for that call only, as an
-  ``http.https://github.com/.extraHeader`` so it is sent to ``github.com`` only; it is not written
-  to the clone's configuration or to the log.
+  must exist and be readable by the agent user, e.g. ``/etc/helios-agent/<project>/github-token``,
+  mode ``0640``, owner ``root``, group ``helios-agent-<project>``. The agent hands the token to
+  ``git`` for that call only, as an ``http.https://github.com/.extraHeader`` so it is sent to
+  ``github.com`` only; it is not written to the clone's configuration or to the log.
 - Protect the branches that can be deployed with **branch protection and mandatory review**. Whoever
   can write to such a branch can change what is executed on the environments of the agent.
 - ``git`` must be installed on the agent host and ``repositories_dir`` must be writable by the
@@ -153,7 +154,7 @@ Agents are managed by repository admins and only within the caller's repository.
         -H "Authorization: Bearer <admin access token>" \
         -H "X-Repository-Id: <repository id>" \
         -H "Content-Type: application/json" \
-        -d '{"name": "artemis-test-agent", "environmentIds": [12, 13]}'
+        -d '{"name": "artemis-runner", "environmentIds": [12, 13]}'
 
    The answer ``201`` contains ``id``, ``name`` and the one-time ``enrollmentToken``
    (``enr-…``). **It is shown only here.** ``400`` means an environment belongs to another repository;
@@ -248,30 +249,33 @@ Helios properties
 Agent configuration (``config.yaml``)
 -------------------------------------
 
-An annotated example is shipped as ``agent/config.example.yaml``:
+Every project's agent has its own file, ``/etc/helios-agent/<project>/config.yaml``, that lists
+the environments of that project. An annotated example for the project ``artemis`` is shipped as
+``agent/config.example.yaml``:
 
 .. code-block:: yaml
 
    helios_url: https://helios.example.internal   # reachable from the AET VPN
-   token_file: /var/lib/helios-agent/token       # written at registration, mode 0600
+   token_file: /var/lib/helios-agent-artemis/token  # written at registration, mode 0600
    poll_interval: 5s
 
-   repositories_dir: /var/lib/helios-agent/repositories  # clones live here, one per repository (the default)
+   # Set it for a per-project agent; the default belongs to the single agent of helios-agent.service.
+   repositories_dir: /var/lib/helios-agent-artemis/repositories  # clones live here, one per repository
 
    # vault: optional. Without this section no Vault login happens and jobs run without VAULT_ADDR and
    # VAULT_TOKEN (the pilot runs this way). If present, every job gets a token.
    vault:
      address: https://vault.aet.cit.tum.de
-     role_id_file: /etc/helios-agent/vault-role-id        # mode 0600
-     secret_id_file: /etc/helios-agent/vault-secret-id    # mode 0600
+     role_id_file: /etc/helios-agent/artemis/vault-role-id        # mode 0640, root:helios-agent-artemis
+     secret_id_file: /etc/helios-agent/artemis/vault-secret-id    # mode 0640, root:helios-agent-artemis
 
-   # The allow-list. The playbook (repository, branch and path) is set in Helios and sent with every
+   # The allow-list: the environments of this project. The playbook (repository, branch and path) is set in Helios and sent with every
    # job; the agent runs it only if its repository is the one configured here for the environment.
    environments:
      artemis-test1.artemis.cit.tum.de:            # must equal the Helios environment name
        repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
        # Only for private repositories; the file must exist and be readable by the agent:
-       # github_token_file: /etc/helios-agent/github-token
+       # github_token_file: /etc/helios-agent/artemis/github-token
        inventory: hosts                           # relative to the repository
        inventory_group: artemistest1              # passed to --limit
        timeout: 20m
@@ -295,7 +299,8 @@ An annotated example is shipped as ``agent/config.example.yaml``:
      - How often an idle agent asks for a job.
    * - ``repositories_dir``
      - Directory for the agent's clones, one per repository (default
-       ``/var/lib/helios-agent/repositories``).
+       ``/var/lib/helios-agent/repositories``, the state directory of ``helios-agent.service``). An
+       agent per project sets ``/var/lib/helios-agent-<project>/repositories``.
    * - ``vault``
      - Optional. ``address`` (``https`` URL; ``http`` only for a loopback host) and
        ``role_id_file`` / ``secret_id_file``, the files
@@ -394,7 +399,8 @@ Because an agent needs a non-interactive identity, every agent gets an **AppRole
   example ``artemis/data/test/*`` for the test and staging agent and ``artemis/data/production/*`` for
   the production agent.
 - Put the ``role_id`` and ``secret_id`` into the files named in ``vault.role_id_file`` and
-  ``vault.secret_id_file`` on the agent host, mode ``0600``, owned by the agent's user.
+  ``vault.secret_id_file`` on the agent host, readable only by the agent's user (for example in
+  ``/etc/helios-agent/<project>/``, mode ``0640``, owner ``root``, group ``helios-agent-<project>``).
 - Per job, the agent reads both files, logs in with the AppRole
   (``POST /v1/auth/approle/login``), passes ``VAULT_ADDR`` and ``VAULT_TOKEN`` to
   ``ansible-playbook`` and revokes the token with ``POST /v1/auth/token/revoke-self`` when the run
@@ -416,32 +422,39 @@ Keys and tiers
 
 - The **SSH key** for the target VMs lives **only on the agent host**, readable only by the agent's
   user. Helios never sees it.
-- Run **one agent per tier**: a separate agent for test/staging and another for production, each
+- Run **one agent per project**, each as its own Linux user (``helios-agent-<project>``) with its own
+  home, SSH keys, configuration and token files (see :ref:`agents-systemd`). A playbook of one
+  project then cannot use the keys or tokens of another, and a long deployment of one project does
+  not block the others. One agent serves all environments of its project.
+- Within a project, run **one agent per tier**: a separate agent for test/staging and another for production, each
   with its own SSH key and, if Vault is used, its own AppRole and policy. A compromised test agent then cannot
   reach production.
 - The production agent host is the most critical asset: install minimal software, keep it only in the
   AET VPN, forward its logs off the host, and use a separate SSH key (and Vault policy, if used).
 - If the playbook repository is private, give the environment a read-only GitHub token file
-  (``github_token_file``) that is readable by the agent user, e.g. mode ``0640``, owner ``root``,
-  group ``helios-agent``.
+  (``github_token_file``) that is readable by the agent user, e.g.
+  ``/etc/helios-agent/<project>/github-token``, mode ``0640``, owner ``root``, group
+  ``helios-agent-<project>``.
 
 .. _agents-ansible:
 
 Ansible on the agent host
 -------------------------
 
-Install Ansible in a Python virtual environment from the ``requirements.txt`` of the deployment
-repository, and the roles and collections it lists from ``requirements.yml``, for example::
+Install Ansible once per host in a Python virtual environment that all agents share, from the
+``requirements.txt`` of the deployment repository. Install the roles and collections listed in its
+``requirements.yml`` as the user of the project's agent, so they end up in that agent's home, for
+example::
 
-   python3 -m venv /opt/helios-agent/venv
-   /opt/helios-agent/venv/bin/pip install -r /opt/artemis-ansible/requirements.txt
-   /opt/helios-agent/venv/bin/ansible-galaxy install -r /opt/artemis-ansible/requirements.yml
+   sudo python3 -m venv /opt/helios-agent/venv
+   sudo /opt/helios-agent/venv/bin/pip install -r /opt/artemis-ansible/requirements.txt
+   sudo -u helios-agent-artemis env HOME=/var/lib/helios-agent-artemis /opt/helios-agent/venv/bin/ansible-galaxy install -r /opt/artemis-ansible/requirements.yml
 
 The agent starts ``ansible-playbook`` from its own ``PATH``. Make the venv visible to it with
 ``Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin`` in the systemd unit (a commented example
-is in ``agent/packaging/helios-agent.service``). ``ansible-galaxy`` also needs the venv's ``PATH``, or
-its full path as above, when you run it by hand. Run the ``pip`` and ``ansible-galaxy`` commands again
-after you update the playbook repository, because the agent only updates the clone, not the
+is in ``agent/packaging/helios-agent@.service`` and ``agent/packaging/helios-agent.service``).
+``ansible-galaxy`` also needs the venv's ``PATH``, or its full path as above, when you run it by
+hand. Run the ``pip`` and ``ansible-galaxy`` commands again after you update the playbook repository, because the agent only updates the clone, not the
 environment.
 
 .. _agents-systemd:
@@ -452,27 +465,69 @@ Installing the agent with systemd
 The agent is a single static Go binary, started as ``helios-agent -config <path>``.
 It needs ``git`` and ``ansible-playbook`` on the host (see :ref:`agents-ansible`).
 
-#. Install the binary (for example to ``/usr/local/bin/helios-agent``), create a dedicated user and
-   the directories for the token and configuration.
-#. Copy ``agent/config.example.yaml`` to ``/etc/helios-agent/config.yaml`` and adapt it (see
-   :ref:`agents-config`). The agent creates its clones itself.
-#. Install the unit ``agent/packaging/helios-agent.service`` to ``/etc/systemd/system/``. If Ansible
-   lives in a virtual environment, uncomment and adapt its ``Environment=PATH=...`` line.
+A host runs **one agent per project**. ``<project>`` is a short lower-case name such as ``artemis``
+(at most 19 characters, so that the user name stays within 32). Each agent has
+
+- the system user ``helios-agent-<project>`` with the home and state directory
+  ``/var/lib/helios-agent-<project>`` (mode ``0700``: token file, clones, SSH keys and
+  ``~/.ssh/config``, Ansible collections),
+- the configuration directory ``/etc/helios-agent/<project>`` (mode ``0750``, owner ``root``, group
+  ``helios-agent-<project>``) with ``config.yaml`` (mode ``0640``) and optional token files,
+- the systemd instance ``helios-agent@<project>`` of the template unit
+  ``agent/packaging/helios-agent@.service``.
+
+The in-app VM guide (*Setup Helios Runner*, "Set up a runner VM") shows every command.
+``agent/packaging/helios-agent.service`` remains for a host with a single agent (user
+``helios-agent``, ``/etc/helios-agent/config.yaml``, ``/var/lib/helios-agent``).
+
+**Once per host:**
+
+#. Install ``git``, ``python3-venv`` and ``openssh-client``, and Ansible in the shared venv (see
+   :ref:`agents-ansible`).
+#. Install the binary to ``/usr/local/bin/helios-agent``.
+#. Install the template unit ``agent/packaging/helios-agent@.service`` to ``/etc/systemd/system/``. If
+   Ansible lives in a virtual environment, uncomment and adapt its ``Environment=PATH=...`` line.
+#. Create ``/etc/helios-agent`` with mode ``0755``, owner ``root:root``, so that every agent can
+   enter it; the files of each project go into its subdirectory.
+
+**Once per project** (a new project on an existing host repeats only this part):
+
+#. Create the system user:
+   ``useradd --system --home-dir /var/lib/helios-agent-<project> --create-home --shell /usr/sbin/nologin helios-agent-<project>``.
+#. Install the project's Ansible collections as that user (see :ref:`agents-ansible`), create its SSH
+   keys and ``~/.ssh/config`` in its home, and accept the host keys of the target VMs as that user
+   (``sudo -u helios-agent-<project> env HOME=/var/lib/helios-agent-<project> ...``).
+#. Create ``/etc/helios-agent/<project>`` (mode ``0750``, ``root:helios-agent-<project>``), copy
+   ``agent/config.example.yaml`` to ``/etc/helios-agent/<project>/config.yaml`` (mode ``0640``) and
+   adapt it (see :ref:`agents-config`): ``token_file`` is
+   ``/var/lib/helios-agent-<project>/token`` and ``repositories_dir`` is
+   ``/var/lib/helios-agent-<project>/repositories``. The agent creates its clones itself. For a
+   private playbook repository, add ``/etc/helios-agent/<project>/github-token`` (mode ``0640``,
+   ``root:helios-agent-<project>``).
+#. Create the agent in Helios with the project's environments, for example named
+   ``<project>-runner``.
 #. For the **first start only**, provide the enrollment token to the service, for example with a
-   drop-in file (``systemctl edit helios-agent``)::
+   drop-in file (``systemctl edit helios-agent@<project>``)::
 
       [Service]
       Environment=HELIOS_ENROLLMENT_TOKEN=enr-<token from the create call>
 
-#. Run ``systemctl enable --now helios-agent``, check ``journalctl -u helios-agent`` for the
-   registration, then **remove the drop-in** and restart. The token file now holds the agent's
-   own token.
+#. Run ``systemctl daemon-reload && systemctl enable --now helios-agent@<project>``, check
+   ``journalctl -u helios-agent@<project>`` for the registration, then **remove the drop-in**
+   (``rm -r /etc/systemd/system/helios-agent@<project>.service.d``), run ``systemctl daemon-reload``
+   and restart. The token file now holds the agent's own token.
 #. Verify in Helios (``GET /api/agents``) that the agent is ``online``.
+
+To add an environment to a project later, give its agent access to the new servers, add the
+environment to ``/etc/helios-agent/<project>/config.yaml``, run
+``systemctl restart helios-agent@<project>`` and assign the environment with
+``PUT /api/agents/{id}/environments`` (the list replaces the current one).
 
 Operations:
 
 - Collect the journald log of the agent in the central log system.
-- Upgrade by replacing the binary while the agent is idle. A job interrupted by a restart is set to
+- Upgrade by replacing the binary while the agents are idle and restarting them
+  (``systemctl restart 'helios-agent@*'``); all agents of a host share the binary. A job interrupted by a restart is set to
   ``FAILED`` when the restarted agent polls again (log line ``agent restarted; job abandoned``).
 - If Helios is unreachable, the agent keeps status and log in memory and re-sends them with back-off;
   a running job finishes meanwhile. If Helios is reachable but keeps failing to store the remaining
@@ -557,10 +612,12 @@ configuration has no ``vault`` section.
    ``ls1intum/artemis-ansible``; the agent clones it itself via HTTPS and needs no credential.
 #. Install Ansible in a venv (see :ref:`agents-ansible`) and put it on the ``PATH`` of the unit.
 #. Put a read-only GitHub token (``actions:read`` on ``ls1intum/Artemis``) into
-   ``/etc/helios-agent/github-token``, mode ``0600``, owned by the agent's user. The Staging 1
-   playbook reads it.
-#. Set up the agent host, write ``config.yaml`` with both environments, install the agent,
-   create the agent in Helios with both environments, enroll it and check that it is online.
+   ``/etc/helios-agent/github-token``, readable only by the agent's user (mode ``0600`` owned by it,
+   or mode ``0640``, owner ``root``, group ``helios-agent-artemis``). The Staging 1 playbook reads
+   it from this path.
+#. Set up the agent host, set up the agent of the project ``artemis`` (``helios-agent@artemis``),
+   write its ``config.yaml`` with both environments, create the agent in Helios with both
+   environments, enroll it and check that it is online.
 #. In Helios, open *Setup Helios Runner* and set the project's default playbook (repository, branch
    and path); an environment that needs another playbook overrides it on its edit page.
 #. ``helios.deployment.require-tum`` may be ``false`` for the pilot.

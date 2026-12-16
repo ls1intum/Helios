@@ -26,7 +26,8 @@ Installation, configuration and operation are described in the operator guide
 | `internal/runner` | Run `ansible-playbook` in its own process group, stream output, timeout/cancel; bounded log buffer |
 | `internal/loop` | Poll, validate, prepare (repository, Vault token), run serially, log batches and heartbeats, cancel, revoke, buffered status re-send |
 | `config.example.yaml` | Annotated example configuration |
-| `packaging/helios-agent.service` | systemd unit |
+| `packaging/helios-agent@.service` | systemd template unit, one Helios Runner per project (`helios-agent@<project>`, user `helios-agent-<project>`, config `/etc/helios-agent/<project>/config.yaml`); recommended |
+| `packaging/helios-agent.service` | systemd unit for a single runner on a VM (simple setups) |
 
 The only third-party dependency is `gopkg.in/yaml.v3`.
 

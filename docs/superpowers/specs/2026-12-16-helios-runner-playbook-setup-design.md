@@ -69,6 +69,22 @@ Alternatives considered:
 > costs one config line per environment, which the operator writes anyway when giving the runner
 > access to the project's servers.
 
+## Runners per project
+
+Decided by the user on 2026-12-16: many projects will be added, so a VM runs **one Helios Runner
+per project**, each with its own Linux user (`helios-agent-<project>`), home and state directory
+(`/var/lib/helios-agent-<project>`: token, clones, SSH keys, Ansible collections), configuration
+(`/etc/helios-agent/<project>/config.yaml`, optional token files beside it) and systemd instance
+(`helios-agent@<project>` of the template `agent/packaging/helios-agent@.service`). One runner
+serves all environments of its project; the Ansible venv and the binary are shared.
+
+Reason: separation between projects. A playbook of project A runs as A's user and cannot read the
+SSH keys or tokens of project B, and a long deployment of one project does not block another
+(a runner runs one job at a time). Decision A still applies within each runner, and the A/B/C
+question above stays open. The VM guide is split into "once per VM" and "once per project"; adding
+a project repeats only the second part. The single unit `helios-agent.service` stays for simple
+setups.
+
 ## Design
 
 ### Helios (server)
@@ -106,13 +122,13 @@ New `config.yaml` (replaces `deployment_repository`, `ansible_inventory` and per
 
 ```yaml
 helios_url: https://helios-staging.aet.cit.tum.de
-token_file: /var/lib/helios-agent/token
+token_file: /var/lib/helios-agent-artemis/token   # per project: /var/lib/helios-agent-<project>/...
 poll_interval: 5s
-repositories_dir: /var/lib/helios-agent/repositories   # clones live here, one per repository
+repositories_dir: /var/lib/helios-agent-artemis/repositories   # clones live here, one per repository
 environments:
   artemis-test1.artemis.cit.tum.de:
     repository: ls1intum/artemis-ansible   # decision A: the only repository allowed here
-    github_token_file: /etc/helios-agent/github-token  # optional; read access, only for private repositories
+    github_token_file: /etc/helios-agent/artemis/github-token  # optional; read access, only for private repositories
     inventory: hosts                        # relative to the repository
     inventory_group: artemistest1
     timeout: 20m
