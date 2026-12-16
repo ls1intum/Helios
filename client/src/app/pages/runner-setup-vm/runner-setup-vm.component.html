@@ -109,6 +109,23 @@
       <app-copy-block [text]="commands.configFile" />
       <app-copy-block [text]="commands.configEdit" />
       <app-copy-block [text]="configYaml" />
+      <p>The fields of an environment entry:</p>
+      <ul class="list-disc pl-6 flex flex-col gap-1" data-testid="config-fields">
+        <li>
+          <code>&lt;environment-name&gt;</code>: the name of the environment exactly as Helios shows it (for example <code>artemis-test1.artemis.cit.tum.de</code>). The Helios
+          Runner refuses jobs of environments that are not listed.
+        </li>
+        <li><code>repository</code>: the only GitHub repository (<code>owner/name</code>) whose playbooks may run for this environment. Ask the maintainer for it.</li>
+        <li><code>inventory</code>: the Ansible inventory file inside that repository, relative to its root.</li>
+        <li><code>inventory_group</code>: the group of that inventory with the servers of this environment; the playbook runs only against it.</li>
+        <li><code>timeout</code>: how long a deployment may run before it is stopped and marked as failed.</li>
+        <li><code>github_token_file</code>: only for a private repository, the token file of step 7. Leave it out for a public repository.</li>
+      </ul>
+      <p>
+        The file lists environments, not projects. A Helios Runner serving several projects has one entry per environment, and environments of the same project can share a
+        repository:
+      </p>
+      <app-copy-block [text]="exampleConfigYaml" />
     </li>
 
     <li class="flex flex-col gap-2">
@@ -156,6 +173,22 @@
         In Helios, set the Deployment Method of the environment to Helios Runner and make sure it has a playbook location, either the project default or its own (see the
         <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2">playbook guide</a>). Then deploy.
       </p>
+    </li>
+
+    <li class="flex flex-col gap-2" data-testid="add-environment">
+      <h3 class="text-lg font-semibold">15. Add an environment later</h3>
+      <p>For every further environment, for example of another project, on the same VM:</p>
+      <ol class="list-[lower-alpha] pl-6 flex flex-col gap-1">
+        <li>Give the Helios Runner SSH access to the servers of the environment (step 5) and, for a private repository, a token file (step 7).</li>
+        <li>If the playbook needs other Ansible collections, install them (step 4).</li>
+        <li>Add an entry for the environment under <code>environments</code> in <code>/etc/helios-agent/config.yaml</code> (step 9).</li>
+        <li>Restart the Helios Runner so it reads the new configuration:</li>
+      </ol>
+      <app-copy-block [text]="commands.restart" />
+      <p>
+        Then assign the environment to the Helios Runner in Helios (the list replaces the current one, so include the environments it already serves), and continue with step 14:
+      </p>
+      <app-copy-block [text]="assignEnvironments()" />
     </li>
   </ol>
 </div>

@@ -53,6 +53,7 @@ export class RunnerSetupVmComponent {
     registrationLog: 'sudo journalctl -u helios-agent -n 50 --no-pager',
     revert: 'sudo systemctl revert helios-agent && sudo systemctl restart helios-agent',
     follow: 'sudo journalctl -u helios-agent -f',
+    restart: 'sudo systemctl restart helios-agent',
   };
 
   readonly configYaml = `helios_url: <helios-url>
@@ -67,6 +68,26 @@ environments:
     timeout: 20m
     # Only for a private playbook repository:
     # github_token_file: /etc/helios-agent/github-token
+`;
+
+  /** A runner serving several projects: one entry per environment, each pinned to one playbook repository. */
+  readonly exampleConfigYaml = `environments:
+  artemis-test1.artemis.cit.tum.de:
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
+    inventory_group: artemistest1
+    timeout: 20m
+  artemis-staging1.artemis.cit.tum.de:
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
+    inventory_group: artemis_staging1_nodes
+    timeout: 30m
+  <other-environment-name>:
+    repository: <owner>/<private-repository>
+    inventory: inventory/hosts.yml
+    inventory_group: <inventory-group>
+    timeout: 15m
+    github_token_file: /etc/helios-agent/<project>-token
 `;
 
   readonly dropInContent = `[Service]
