@@ -188,8 +188,15 @@ Other administration calls:
 
 .. important::
 
-   To **rotate an agent token**, disable the agent and create a new one. Re-enabling a disabled
-   agent does not make its old token valid again.
+   To **rotate an agent token**, replace the agent:
+
+   1. Disable it: ``PUT /api/agents/<old-id>/enabled`` with ``{"enabled": false}``.
+   2. Release its environments: ``PUT /api/agents/<old-id>/environments`` with
+      ``{"environmentIds": []}``. A disabled agent still owns its environments, so assigning them
+      to another agent is refused with ``409`` until this is done.
+   3. Create the replacement with those environments and enroll it as described above.
+
+   Re-enabling a disabled agent does not make its old token valid again.
 
 Choosing the deployment method of an environment
 ------------------------------------------------
@@ -696,8 +703,8 @@ Troubleshooting
      - The latest deployment of the environment is still ``WAITING``, ``QUEUED`` or
        ``IN_PROGRESS``. Wait for it or cancel it first.
    * - Agent receives ``401``
-     - The agent was disabled or its token is wrong. Disable it, create a new agent and enroll
-       again.
+     - The agent was disabled or its token is wrong. Replace it as described under rotating an
+       agent token: disable it, release its environments, then create a new agent and enroll again.
    * - Job ``FAILED`` before anything ran
      - Repository update failed, the Vault login failed (if configured), or the environment is not in the allow-list; the
        reason is in the log.

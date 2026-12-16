@@ -313,7 +313,7 @@ A single static Go binary, `helios-agent -config <path>`, run as a systemd servi
 
 Each environment switches independently, and a maintainer can switch back with one setting.
 
-**Operations.** Install: binary, `config.yaml`, systemd unit; deploy the agent itself with Ansible. Monitoring: Helios shows an offline agent; collect journald in the central log system. Rotation: SSH keys and the Vault `secret_id` on a documented schedule; to rotate an agent token, disable the agent and create a new one. Playbook repository: public, or one read-only token file per environment. Upgrade: replace the binary while idle; a job interrupted by a restart fails after the silence time.
+**Operations.** Install: binary, `config.yaml`, systemd unit; deploy the agent itself with Ansible. Monitoring: Helios shows an offline agent; collect journald in the central log system. Rotation: SSH keys and the Vault `secret_id` on a documented schedule; to rotate an agent token, disable the agent, release its environments (a disabled agent still owns them) and create a new one with them. Playbook repository: public, or one read-only token file per environment. Upgrade: replace the binary while idle; a job interrupted by a restart fails after the silence time.
 
 ---
 
