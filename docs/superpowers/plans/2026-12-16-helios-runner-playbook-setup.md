@@ -17,7 +17,7 @@
 - Effective location = environment override if set, else project default, else none.
 - Editing either level requires maintainer or above (`@EnforceAtLeastMaintainer`; client `isAtLeastMaintainer()`).
 - Decision A: the agent runs a job only if the job's repository equals (case-insensitively) the environment's `repository` in `config.yaml`.
-- Git credentials only via environment variables (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0=http.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic <base64("x-access-token:"+token)>`), never argv, URLs or logs.
+- Git credentials only via environment variables (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic <base64("x-access-token:"+token)>`), never argv, URLs or logs.
 - UI copy: "Helios Runner", "Setup Helios Runner"; never "frontend"/"backend". Commits: conventional style, no AI attribution lines (user instruction).
 - Migration number `V63`. No other schema changes.
 

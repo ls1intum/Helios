@@ -129,8 +129,9 @@ Per job:
    then `git fetch --prune origin` and `git checkout --force --detach origin/<branch>` (as today).
    With the environment's `github_token_file` (per environment, so one token never needs access to
    every project's repository), the token is given to git through environment variables only
-   (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` setting `http.extraHeader` to a Basic
-   auth header), never in argv, URLs or logs.
+   (`GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_0`/`GIT_CONFIG_VALUE_0` setting
+   `http.https://github.com/.extraHeader` to a Basic auth header, so it goes to github.com only),
+   never in argv, URLs or logs.
 3. Check the playbook path resolves inside the clone (no symlink escape) and exists.
 4. Run `ansible-playbook <path> -i <inventory> --limit <group> -e artifact_ref=<sha> -e
    environment=<name>` in the clone, as today. Log the repository, branch and revision.

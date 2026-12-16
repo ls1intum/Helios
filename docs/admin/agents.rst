@@ -61,9 +61,11 @@ repository, but cannot make the agent run anything from another repository.
 
 .. note::
 
-   Revisit with Prof. Krusche whether the agent should restrict the branch or path as well, or
-   accept any repository (the alternatives to the current repository allow-list are described in the
-   design document ``docs/superpowers/specs/2026-12-16-helios-runner-playbook-setup-design.md``).
+   **Open decision.** The current design is **A**: the VM pins the repository per environment
+   (chosen 2026-12-16). The alternatives are **B**: the VM allows a GitHub organisation prefix (e.g.
+   ``ls1intum/``), and **C**: the VM trusts Helios. A versus B/C is to be revisited with
+   Prof. Krusche (see the design document
+   ``docs/superpowers/specs/2026-12-16-helios-runner-playbook-setup-design.md``).
 
 Network
 -------
@@ -124,10 +126,12 @@ This way, developers who can push to an application cannot change how it is depl
   ``git checkout --force --detach origin/<branch>`` for the branch sent with the job and writes the
   revision to the job log. Local changes in the clone are discarded. If this fails (or takes
   longer than five minutes), the job ends as ``FAILED`` and nothing is executed.
-- A **public** repository needs no credential. For a **private** repository set ```github_token_file```
-  of the environment to a file with a GitHub token that has read access to the repository (mode
-  ``0600``, owned by the agent's user). The agent hands the token to ``git`` for that call only; it
-  is not written to the clone's configuration or to the log.
+- A **public** repository needs no credential. For a **private** repository set ``github_token_file``
+  of the environment to a file with a GitHub token that has read access to the repository. The file
+  must exist and be readable by the agent user, e.g. mode ``0640``, owner ``root``, group
+  ``helios-agent``. The agent hands the token to ``git`` for that call only, as an
+  ``http.https://github.com/.extraHeader`` so it is sent to ``github.com`` only; it is not written
+  to the clone's configuration or to the log.
 - Protect the branches that can be deployed with **branch protection and mandatory review**. Whoever
   can write to such a branch can change what is executed on the environments of the agent.
 - ``git`` must be installed on the agent host and ``repositories_dir`` must be writable by the
@@ -266,7 +270,8 @@ An annotated example is shipped as ``agent/config.example.yaml``:
    environments:
      artemis-test1.artemis.cit.tum.de:            # must equal the Helios environment name
        repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
-       github_token_file: /etc/helios-agent/github-token  # optional, mode 0600; only for private repositories
+       # Only for private repositories; the file must exist and be readable by the agent:
+       # github_token_file: /etc/helios-agent/github-token
        inventory: hosts                           # relative to the repository
        inventory_group: artemistest1              # passed to --limit
        timeout: 20m
@@ -314,8 +319,9 @@ Per environment:
      - Passed to ``--limit``.
    * - ``timeout``
      - Maximum run time of the playbook.
-   * - ```github_token_file```
-     - Optional. File with a GitHub token (read access) for a private repository.
+   * - ``github_token_file``
+     - Optional, only for a private repository. File with a GitHub token (read access); it must
+       exist and be readable by the agent user.
 
 **Allow-list semantics.** A job is run only if its environment name is a key under ``environments``,
 its commit SHA matches ``^[0-9a-f]{40}$``, its playbook repository equals the environment's
@@ -415,7 +421,9 @@ Keys and tiers
   reach production.
 - The production agent host is the most critical asset: install minimal software, keep it only in the
   AET VPN, forward its logs off the host, and use a separate SSH key (and Vault policy, if used).
-- If the playbook repository is private, give the environment a read-only GitHub token file (``github_token_file``) and keep it mode ``0600``.
+- If the playbook repository is private, give the environment a read-only GitHub token file
+  (``github_token_file``) that is readable by the agent user, e.g. mode ``0640``, owner ``root``,
+  group ``helios-agent``.
 
 .. _agents-ansible:
 
