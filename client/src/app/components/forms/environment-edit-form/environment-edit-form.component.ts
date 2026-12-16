@@ -227,11 +227,13 @@ export class EnvironmentEditFormComponent implements OnInit {
   };
 }
 
+/** Enabled GitHub environments need a deployment workflow; Helios Runner (AGENT) environments run a playbook instead. */
 export const requireWorkflowWhenEnabledValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
   const enabled = control.get('enabled')?.value;
   const deploymentWorkflow = control.get('deploymentWorkflow')?.value;
+  const usesGitHub = control.get('deploymentMethod')?.value !== 'AGENT';
 
-  return enabled && !deploymentWorkflow ? { requireWorkflowWhenEnabled: true } : null;
+  return enabled && usesGitHub && !deploymentWorkflow ? { requireWorkflowWhenEnabled: true } : null;
 };
 
 type PlaybookOverrideFormValue = { repository: string; branch: string; path: string };

@@ -132,6 +132,17 @@ describe('EnvironmentEditFormComponent', () => {
     expect(fixture.componentInstance.environmentForm.value.deploymentWorkflow).toEqual(deploymentWorkflow);
   });
 
+  it('allows enabling a Helios Runner environment without a deployment workflow', async () => {
+    fixture.componentInstance.environmentForm.get('deploymentMethod')?.setValue('AGENT');
+    (host().querySelector('#enabled input') as HTMLInputElement).click();
+    await fixture.whenStable();
+    expect(saveButton().disabled).toBe(false);
+    expect(host().textContent).not.toContain('Enabled environments must have a deployment workflow specified.');
+    submit();
+    await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
+    expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).toEqual(expect.objectContaining({ enabled: true, deploymentMethod: 'AGENT' }));
+  });
+
   it('keeps the form valid when disabling an environment without a workflow', async () => {
     const toggle = host().querySelector('#enabled input') as HTMLInputElement;
     toggle.click();
