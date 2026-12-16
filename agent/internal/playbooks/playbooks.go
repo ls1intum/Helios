@@ -55,7 +55,8 @@ func Sync(ctx context.Context, baseDir, repository, branch, tokenFile string) (d
 		if err != nil {
 			return "", "", err
 		}
-		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.extraHeader", "GIT_CONFIG_VALUE_0="+header)
+		// Scoped to github.com, so the token never goes to another host (a redirect, a submodule).
+		env = append(env, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0="+header)
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()

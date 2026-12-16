@@ -194,7 +194,7 @@ esac
 	if sawClone != 1 || sawFetch != 1 {
 		t.Fatalf("clone %d, fetch %d times, want once each:\n%s", sawClone, sawFetch, raw)
 	}
-	for _, want := range []string{"env: GIT_CONFIG_COUNT=1", "env: GIT_CONFIG_KEY_0=http.extraHeader", "env: GIT_CONFIG_VALUE_0=" + header} {
+	for _, want := range []string{"env: GIT_CONFIG_COUNT=1", "env: GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "env: GIT_CONFIG_VALUE_0=" + header} {
 		if n := strings.Count(string(raw), want+"\n"); n != argv {
 			t.Fatalf("%q in the environment of %d of %d git calls", want, n, argv)
 		}
