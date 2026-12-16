@@ -192,7 +192,11 @@ func TestIntegration_gitVaultAnsible_success(t *testing.T) {
 func TestIntegration_gitVaultAnsible_cancel(t *testing.T) {
 	s := setupIntegration(t, "sleep 30\n", time.Minute)
 	f := newFakeHelios(t, s.job(22))
-	start(t, s.cfg, f, s.options())
+	opts := s.options()
+	// A cancel reaches the agent only in a log or heartbeat response; the quiet
+	// playbook may have flushed all its output before the flag is set.
+	opts.HeartbeatInterval = 20 * time.Millisecond
+	start(t, s.cfg, f, opts)
 	waitFor(t, "the playbook to start", func() bool {
 		_, err := os.Stat(filepath.Join(s.record, "addr"))
 		return err == nil
