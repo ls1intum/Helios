@@ -5,7 +5,8 @@ import { MessageService } from 'primeng/api';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
 import { vi } from 'vitest';
 import { client } from '@app/core/modules/openapi/client.gen';
-import { myPendingApprovalsQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
+import { getTumIdentityStatusQueryKey, myPendingApprovalsQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
+import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { HANDLED_LOCALLY_HEADER } from '@app/core/utils/error-handling';
 import { PendingApprovalsComponent } from './pending-approvals.component';
 
@@ -19,6 +20,7 @@ describe('PendingApprovalsComponent', () => {
   let queryClient: QueryClient;
   let fetchMock: ReturnType<typeof vi.fn>;
   let add: ReturnType<typeof vi.spyOn>;
+  let linkIdentityProvider: ReturnType<typeof vi.fn>;
 
   const row = {
     approvalRequestId: 31,
@@ -34,10 +36,17 @@ describe('PendingApprovalsComponent', () => {
     client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
     queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false }, mutations: { retry: false } } });
     queryClient.setQueryData(myPendingApprovalsQueryKey(), [row]);
+    queryClient.setQueryData(getTumIdentityStatusQueryKey(), { required: true, linked: true, idpAlias: 'tum' });
+    linkIdentityProvider = vi.fn();
 
     await TestBed.configureTestingModule({
       imports: [PendingApprovalsComponent],
-      providers: [provideZonelessChangeDetection(), provideRouter([]), provideQueryClient(queryClient)],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        provideQueryClient(queryClient),
+        { provide: KeycloakService, useValue: { isLoggedIn: () => true, linkIdentityProvider } },
+      ],
     }).compileComponents();
 
     fixture = TestBed.createComponent(PendingApprovalsComponent);
@@ -48,6 +57,29 @@ describe('PendingApprovalsComponent', () => {
   afterEach(() => {
     queryClient.clear();
     client.setConfig({ fetch: undefined as unknown as typeof fetch });
+  });
+
+  function linkTumButton(): HTMLButtonElement | null {
+    const buttons = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'));
+    return buttons.find(b => b.textContent?.includes('Link TUM account')) ?? null;
+  }
+
+  it('offers TUM linking to a reviewer without a linked TUM account', async () => {
+    queryClient.setQueryData(getTumIdentityStatusQueryKey(), { required: true, linked: false, idpAlias: 'tum-production' });
+    await vi.waitFor(() => expect(fixture.componentInstance.tumLinkRequired()).toBe(true));
+    fixture.detectChanges();
+
+    const button = linkTumButton();
+    expect(button).not.toBeNull();
+    button?.click();
+    expect(linkIdentityProvider).toHaveBeenCalledWith('tum-production');
+  });
+
+  it('does not offer TUM linking when the account is already linked', async () => {
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(linkTumButton()).toBeNull();
   });
 
   it('shows one informational notice with the server message when the request is no longer actionable', async () => {
