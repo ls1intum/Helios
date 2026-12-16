@@ -68,8 +68,8 @@
   <section class="flex flex-col gap-3">
     <h3 class="text-lg font-semibold">Project default</h3>
     <p class="text-muted-color">
-      Used by every environment without its own playbook location. Leave all three fields empty and save to remove the project default; environments without their own location then
-      cannot be deployed with the Helios Runner.
+      Used by every environment without its own playbook location. Leave repository and path empty and save to remove the project default; environments without their own location
+      then cannot be deployed with the Helios Runner.
     </p>
     @if (settingsQuery.isPending()) {
       <p>Loading settings...</p>
@@ -89,7 +89,7 @@
         </div>
       </div>
       @if (!isComplete()) {
-        <p-message severity="error" size="small">Fill in repository, branch and path, or leave all three empty to remove the project default.</p-message>
+        <p-message severity="error" size="small">Fill in repository, branch and path, or leave repository and path empty to remove the project default.</p-message>
       }
       <div class="flex justify-end">
         <p-button label="Save" (onClick)="saveDefault()" [disabled]="!isComplete() || !hasChanges()" [loading]="updateSettings.isPending()" data-testid="playbook-default-save" />

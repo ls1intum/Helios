@@ -198,10 +198,9 @@ export class EnvironmentEditFormComponent implements OnInit {
     );
   }
 
-  /** Whether all three override fields are empty, so the project default applies. */
+  /** Whether repository and path are empty, so the project default applies (the branch is prefilled with main). */
   usesProjectDefaultPlaybook(): boolean {
-    const { repository, branch, path } = this.environmentForm.get('playbookOverride')?.value ?? {};
-    return !repository?.trim() && !branch?.trim() && !path?.trim();
+    return isBlankPlaybookOverride(this.environmentForm.get('playbookOverride')?.value);
   }
 
   useProjectDefaultPlaybook = () => {
@@ -215,12 +214,11 @@ export class EnvironmentEditFormComponent implements OnInit {
   submitForm = () => {
     if (this.environmentForm && this.environmentForm.valid) {
       const { deploymentMethod, playbookOverride, ...rest } = this.environmentForm.value;
-      // All three empty clears the override; the Helios server rejects any other partial location.
-      const override: PlaybookLocationDto = {
-        repository: playbookOverride.repository.trim(),
-        branch: playbookOverride.branch.trim(),
-        path: playbookOverride.path.trim(),
-      };
+      // Repository and path empty clears the override, sent as all three empty; the Helios server
+      // rejects any other partial location.
+      const override: PlaybookLocationDto = isBlankPlaybookOverride(playbookOverride)
+        ? { repository: '', branch: '', path: '' }
+        : { repository: playbookOverride.repository.trim(), branch: playbookOverride.branch.trim(), path: playbookOverride.path.trim() };
       this.mutateEnvironment.mutate({
         path: { id: this.environmentId() },
         body: this.canEditDeploymentMethod() ? { ...rest, deploymentMethod, playbookOverride: override } : rest,
@@ -238,18 +236,24 @@ export const requireWorkflowWhenEnabledValidator: ValidatorFn = (control: Abstra
 
 type PlaybookOverrideFormValue = { repository: string; branch: string; path: string };
 
+/** Without an override the branch is prefilled with main, so repository and path are enough. */
+const DEFAULT_PLAYBOOK_BRANCH = 'main';
+
 const playbookOverrideFormValue = (override: PlaybookLocationDto | undefined): PlaybookOverrideFormValue => ({
   repository: override?.repository ?? '',
-  branch: override?.branch ?? '',
+  branch: override?.branch || DEFAULT_PLAYBOOK_BRANCH,
   path: override?.path ?? '',
 });
 
-/** A playbook override needs all three fields, or none (then the project default applies). */
+/** Repository and path empty means no override, whatever the (prefilled) branch is. */
+const isBlankPlaybookOverride = (value: Partial<PlaybookOverrideFormValue> | undefined): boolean => !value?.repository?.trim() && !value?.path?.trim();
+
+/** A playbook override needs all three fields, or no repository and path (then the project default applies). */
 export const completePlaybookOverrideValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
   const override = control.get('playbookOverride');
-  if (!override) {
+  if (!override || isBlankPlaybookOverride(override.value)) {
     return null;
   }
   const filled = ['repository', 'branch', 'path'].filter(field => !!override.get(field)?.value?.trim()).length;
-  return filled === 0 || filled === 3 ? null : { incompletePlaybookOverride: true };
+  return filled === 3 ? null : { incompletePlaybookOverride: true };
 };

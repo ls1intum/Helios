@@ -24,6 +24,8 @@ import { TagModule } from 'primeng/tag';
 
 type PlaybookSource = 'default' | 'override' | 'none';
 
+const DEFAULT_BRANCH = 'main';
+
 /**
  * Guide for writing the Ansible playbook the Helios Runner runs, with the project default playbook
  * location and the effective location of every environment of the repository.
@@ -68,15 +70,30 @@ export class RunnerSetupPlaybookComponent {
     return { repository: settings?.playbookRepository ?? '', branch: settings?.playbookBranch ?? '', path: settings?.playbookPath ?? '' };
   });
 
-  /** All three fields set, or all three empty (clears the default); the server rejects anything else. */
+  /**
+   * The location to send: repository and path empty clears the default, so all three are sent empty
+   * (the branch input is prefilled with main); otherwise the three trimmed fields.
+   */
+  private enteredDefault = computed(() => {
+    const repository = this.repository().trim();
+    const path = this.path().trim();
+    if (repository === '' && path === '') {
+      return { repository: '', branch: '', path: '' };
+    }
+    return { repository, branch: this.branch().trim(), path };
+  });
+
+  /** All three fields set, or repository and path empty (clears the default); the server rejects anything else. */
   isComplete = computed(() => {
-    const filled = [this.repository(), this.branch(), this.path()].filter(value => value.trim() !== '').length;
+    const entered = this.enteredDefault();
+    const filled = [entered.repository, entered.branch, entered.path].filter(value => value !== '').length;
     return filled === 0 || filled === 3;
   });
 
   hasChanges = computed(() => {
     const saved = this.savedDefault();
-    return this.repository().trim() !== saved.repository || this.branch().trim() !== saved.branch || this.path().trim() !== saved.path;
+    const entered = this.enteredDefault();
+    return entered.repository !== saved.repository || entered.branch !== saved.branch || entered.path !== saved.path;
   });
 
   updateSettings = injectMutation(() => ({
@@ -106,7 +123,8 @@ export class RunnerSetupPlaybookComponent {
     effect(() => {
       const saved = this.savedDefault();
       this.repository.set(saved.repository);
-      this.branch.set(saved.branch);
+      // Without a default, the branch is prefilled with main, so repository and path are enough.
+      this.branch.set(saved.branch || DEFAULT_BRANCH);
       this.path.set(saved.path);
     });
   }
@@ -115,10 +133,11 @@ export class RunnerSetupPlaybookComponent {
     if (!this.isComplete()) {
       return;
     }
+    const entered = this.enteredDefault();
     this.updateSettings.mutate({
       path: { repositoryId: this.repositoryId() },
       // Only the playbook keys: the lock thresholds stay unchanged when omitted.
-      body: { playbookRepository: this.repository().trim(), playbookBranch: this.branch().trim(), playbookPath: this.path().trim() },
+      body: { playbookRepository: entered.repository, playbookBranch: entered.branch, playbookPath: entered.path },
     });
   }
 }

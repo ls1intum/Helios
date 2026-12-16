@@ -131,6 +131,41 @@ describe('RunnerSetupPlaybookComponent', () => {
     expect(await (updateSettings.mock.calls[0][0] as Request).json()).toEqual({ playbookRepository: '', playbookBranch: '', playbookPath: '' });
   });
 
+  it('clears the project default when repository and path are emptied and the branch is untouched', async () => {
+    await type('playbook-default-repository', '');
+    await type('playbook-default-path', '');
+    saveButton().click();
+    await vi.waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+    expect(await (updateSettings.mock.calls[0][0] as Request).json()).toEqual({ playbookRepository: '', playbookBranch: '', playbookPath: '' });
+  });
+
+  describe('without a project default', () => {
+    beforeEach(async () => {
+      queryClient.setQueryData(getGitRepoSettingsQueryKey({ path: { repositoryId: 3 } }), { lockExpirationThreshold: 60 });
+      await recreate();
+    });
+
+    it('prefills the branch with main and has nothing to save', () => {
+      expect(input('playbook-default-repository').value).toBe('');
+      expect(input('playbook-default-branch').value).toBe('main');
+      expect(input('playbook-default-path').value).toBe('');
+      expect(saveButton().disabled).toBe(true);
+      expect(host().textContent).not.toContain('Fill in repository, branch and path');
+    });
+
+    it('saves repository and path with the untouched branch main', async () => {
+      await type('playbook-default-repository', 'example-org/deployment');
+      await type('playbook-default-path', 'playbooks/deploy.yml');
+      saveButton().click();
+      await vi.waitFor(() => expect(updateSettings).toHaveBeenCalledTimes(1));
+      expect(await (updateSettings.mock.calls[0][0] as Request).json()).toEqual({
+        playbookRepository: 'example-org/deployment',
+        playbookBranch: 'main',
+        playbookPath: 'playbooks/deploy.yml',
+      });
+    });
+  });
+
   it('blocks saving a partial location', async () => {
     await type('playbook-default-branch', '');
     expect(saveButton().disabled).toBe(true);

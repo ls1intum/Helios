@@ -280,11 +280,31 @@ describe('EnvironmentEditFormComponent', () => {
       }
     });
 
-    it('shows the project default as placeholders and notes that it is used', () => {
+    it('shows the project default as placeholders, prefills the branch with main and notes that the default is used', () => {
       expect(input('repository')?.placeholder).toBe('ls1intum/artemis-ansible');
-      expect(input('branch')?.placeholder).toBe('main');
+      expect(input('repository')?.value).toBe('');
+      expect(input('branch')?.value).toBe('main');
       expect(input('path')?.placeholder).toBe('playbooks/deploy.yml');
+      expect(input('path')?.value).toBe('');
       expect(host().textContent).toContain('Uses the project default');
+    });
+
+    it('keeps the project default when saving with only the prefilled branch', async () => {
+      expect(await sentBody()).toEqual(expect.objectContaining({ playbookOverride: { repository: '', branch: '', path: '' } }));
+    });
+
+    it('submits repository and path with the untouched branch main', async () => {
+      type('repository', 'ls1intum/other');
+      type('path', 'deploy.yaml');
+      expect(await sentBody()).toEqual(expect.objectContaining({ playbookOverride: { repository: 'ls1intum/other', branch: 'main', path: 'deploy.yaml' } }));
+    });
+
+    it('blocks saving an override without a branch', async () => {
+      type('repository', 'ls1intum/other');
+      type('branch', '');
+      type('path', 'deploy.yaml');
+      await fixture.whenStable();
+      expect(saveButton().disabled).toBe(true);
     });
 
     it('links to the playbook guide', () => {
@@ -319,7 +339,7 @@ describe('EnvironmentEditFormComponent', () => {
       reset?.querySelector('button')?.click();
       await fixture.whenStable();
       expect(input('repository')?.value).toBe('');
-      expect(input('branch')?.value).toBe('');
+      expect(input('branch')?.value).toBe('main');
       expect(input('path')?.value).toBe('');
       expect(await sentBody()).toEqual(expect.objectContaining({ playbookOverride: { repository: '', branch: '', path: '' } }));
     });
@@ -328,7 +348,7 @@ describe('EnvironmentEditFormComponent', () => {
       type('repository', 'ls1intum/other');
       await fixture.whenStable();
       expect(saveButton().disabled).toBe(true);
-      expect(host().textContent).toContain('Fill in repository, branch and path, or leave all three empty to use the project default.');
+      expect(host().textContent).toContain('Fill in repository, branch and path, or leave repository and path empty to use the project default.');
       expect(host().textContent).not.toContain('Enabled environments must have a deployment workflow specified.');
     });
 

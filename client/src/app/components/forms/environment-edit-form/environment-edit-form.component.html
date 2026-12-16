@@ -37,7 +37,7 @@
                 <div class="flex flex-col gap-2" formGroupName="playbookOverride">
                   <span class="font-medium">Ansible Playbook</span>
                   <span class="text-sm text-muted-color">
-                    The playbook the Helios Runner runs for this environment. Leave all three empty to use the project default.
+                    The playbook the Helios Runner runs for this environment. Leave repository and path empty to use the project default.
                     <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2" data-testid="playbook-guide-link">How to set up a playbook</a>
                   </span>
                   <label for="playbook-repository">Repository</label>
@@ -247,7 +247,7 @@
           <ng-template #icon>
             <i-tabler name="exclamation-circle" />
           </ng-template>
-          <span class="ml-2">Fill in repository, branch and path, or leave all three empty to use the project default.</span>
+          <span class="ml-2">Fill in repository, branch and path, or leave repository and path empty to use the project default.</span>
         </p-message>
       }
 
