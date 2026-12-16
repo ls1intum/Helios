@@ -43,6 +43,10 @@ class PlaybookLocationTest {
     "a, main, p.yml",
     "a/b/c, main, p.yml",
     "https://github.com/a/b, main, p.yml",
+    "./b, main, p.yml",
+    "../b, main, p.yml",
+    "a/., main, p.yml",
+    "a/.., main, p.yml",
     "a/b, -x, p.yml",
     "a/b, /x, p.yml",
     "a/b, a..b, p.yml",
@@ -57,6 +61,11 @@ class PlaybookLocationTest {
         assertThrows(
             ResponseStatusException.class, () -> PlaybookLocation.of(repository, branch, path));
     assertEquals(HttpStatus.BAD_REQUEST, e.getStatusCode());
+  }
+
+  @Test
+  void shouldAcceptDotsInsideOwnerAndName() {
+    assertTrue(PlaybookLocation.of(".github/my.repo", "main", "p.yml").isPresent());
   }
 
   @Test

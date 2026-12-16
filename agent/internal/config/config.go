@@ -38,7 +38,7 @@ var (
 )
 
 // ValidRepository reports whether r is an "owner/name" GitHub repository.
-// Unlike on the server, "." and ".." are rejected as owner or name: the
+// As on the server, "." and ".." are rejected as owner or name: the
 // clone lives in <repositories_dir>/<owner>/<name>.
 func ValidRepository(r string) bool {
 	if !repositoryPattern.MatchString(r) {

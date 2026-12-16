@@ -11,7 +11,8 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Where the Ansible playbook of a Helios Runner deployment lives: a GitHub repository
  * ({@code owner/name}), a branch and the playbook path relative to the repository root. A location
- * is all-or-nothing; the Helios Runner validates jobs with the same rules.
+ * is all-or-nothing; the Helios Runner validates jobs with the same rules (for example, "." and
+ * ".." are no owner or name).
  */
 public record PlaybookLocation(String repository, String branch, String path) {
 
@@ -55,7 +56,9 @@ public record PlaybookLocation(String repository, String branch, String path) {
     String repo = repository.strip();
     String br = branch.strip();
     String p = path.strip();
-    if (repo.length() > MAX_REPOSITORY_LENGTH || !REPOSITORY.matcher(repo).matches()) {
+    if (repo.length() > MAX_REPOSITORY_LENGTH
+        || !REPOSITORY.matcher(repo).matches()
+        || Arrays.stream(repo.split("/")).anyMatch(part -> part.equals(".") || part.equals(".."))) {
       throw badRequest("Invalid playbook repository: expected owner/name");
     }
     if (br.length() > MAX_BRANCH_LENGTH
