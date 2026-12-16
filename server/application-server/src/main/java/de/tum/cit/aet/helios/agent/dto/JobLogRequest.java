@@ -1,5 +1,6 @@
 package de.tum.cit.aet.helios.agent.dto;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import java.util.List;
 
 /**
@@ -11,6 +12,20 @@ public record JobLogRequest(List<String> lines, Phase phase) {
   /** Steps of a job that Helios shows as progress. */
   public enum Phase {
     /** The playbook is running: the DEPLOYMENT step. */
-    RUNNING
+    RUNNING;
+
+    /**
+     * Reads a phase; a value Helios does not know (from a newer agent) is read as no phase, so the
+     * lines it comes with are still stored.
+     */
+    @JsonCreator
+    public static Phase fromValue(String value) {
+      for (Phase phase : values()) {
+        if (phase.name().equals(value)) {
+          return phase;
+        }
+      }
+      return null;
+    }
   }
 }

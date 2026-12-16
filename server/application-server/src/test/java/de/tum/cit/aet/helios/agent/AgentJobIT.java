@@ -428,15 +428,18 @@ class AgentJobIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void log_unknownPhase_returns400() throws Exception {
+  void log_unknownPhase_storesLinesWithoutPhase() throws Exception {
     long id = runningJob();
+    assertThat(timestamp(id, "deploy_job_started_at")).isNull();
     mockMvc
         .perform(
             post("/api/agent/jobs/{id}/log", id)
                 .header("Authorization", "Bearer " + token1)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"lines\":[],\"phase\":\"bogus\"}"))
-        .andExpect(status().isBadRequest());
+                .content("{\"lines\":[\"from a newer agent\"],\"phase\":\"bogus\"}"))
+        .andExpect(status().isOk());
+    assertThat(String.join("\n", logOf(id))).contains("from a newer agent");
+    assertThat(timestamp(id, "deploy_job_started_at")).isNull();
   }
 
   private OffsetDateTime timestamp(long id, String column) {
