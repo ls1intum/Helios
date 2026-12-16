@@ -58,6 +58,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @ExtendWith(MockitoExtension.class)
@@ -82,6 +84,7 @@ public class DeploymentServiceTest {
   @Mock private de.tum.cit.aet.helios.user.UserRepository userRepository;
   @Mock private DeploymentLogChunkRepository logChunkRepository;
   @Mock private TumIdentityPolicy tumIdentityPolicy;
+  @Mock private TransactionTemplate transactionTemplate;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -108,6 +111,14 @@ public class DeploymentServiceTest {
     deployment.setId(1L);
     deployment.setRepository(gitRepository);
     deployment.setEnvironment(environment);
+
+    // Deployments are created in a transaction holding the environment's row lock.
+    lenient()
+        .when(transactionTemplate.execute(any()))
+        .thenAnswer(a -> a.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+    lenient()
+        .when(environmentRepository.lockIfDeploymentMethod(any(), any()))
+        .thenAnswer(a -> Optional.of(environment));
   }
 
   @AfterEach
@@ -346,6 +357,23 @@ public class DeploymentServiceTest {
     assertEquals(HeliosDeployment.Status.QUEUED, captor.getValue().getStatus());
     assertEquals(VALID_SHA, captor.getValue().getSha());
     verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+  }
+
+  @Test
+  public void deploy_methodChangedWhileWaitingForTheRowLock_isRefusedWithoutDeployment() {
+    arrangeAgentEnvironment(true);
+    lenient().when(environmentService.resolveReviewers(1L)).thenReturn(Optional.empty());
+    when(environmentRepository.lockIfDeploymentMethod(1L, Environment.DeploymentMethod.AGENT))
+        .thenReturn(Optional.empty());
+
+    ResponseStatusException e =
+        assertThrows(
+            ResponseStatusException.class,
+            () ->
+                deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA)));
+
+    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
+    verify(heliosDeploymentRepository, never()).saveAndFlush(any());
   }
 
   @Test

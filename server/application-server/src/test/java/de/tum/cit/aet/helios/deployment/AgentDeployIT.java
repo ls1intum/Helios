@@ -30,6 +30,11 @@ import java.time.OffsetDateTime;
 import java.util.Date;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.kohsuke.github.GHRepository;
@@ -400,7 +405,63 @@ class AgentDeployIT extends HeliosIntegrationTest {
         .isEqualTo(Environment.DeploymentMethod.GITHUB);
   }
 
+  @Test
+  void deployWhileTheMethodChanges_waitsForTheChangeAndIsRefused() throws Exception {
+    CountDownLatch changed = new CountDownLatch(1);
+    CountDownLatch commit = new CountDownLatch(1);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      // The method change is saved but not yet committed while the deploy runs.
+      Future<?> change =
+          pool.submit(
+              () -> {
+                updateMethodInTransaction(
+                    AGENT_ENV,
+                    "GITHUB",
+                    () -> {
+                      changed.countDown();
+                      await(commit);
+                    });
+                return null;
+              });
+      assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<?> deployment = pool.submit(() -> deploy(AGENT_ENV, SHA));
+      Thread.sleep(500);
+      commit.countDown();
+      change.get(10, TimeUnit.SECONDS);
+
+      assertThatThrownBy(() -> deployment.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(ResponseStatusException.class);
+    } finally {
+      commit.countDown();
+      pool.shutdownNow();
+    }
+    assertThat(environmentRepository.findById(AGENT_ENV).orElseThrow().getDeploymentMethod())
+        .isEqualTo(Environment.DeploymentMethod.GITHUB);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT count(*) FROM helios_deployment WHERE environment_id = ?",
+                Long.class,
+                AGENT_ENV))
+        .isZero();
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      assertThat(latch.await(10, TimeUnit.SECONDS)).isTrue();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
   private void updateMethod(long environmentId, String method) throws Exception {
+    updateMethodInTransaction(environmentId, method, () -> {});
+  }
+
+  /** Changes the method and runs {@code beforeCommit} inside the same transaction. */
+  private void updateMethodInTransaction(long environmentId, String method, Runnable beforeCommit)
+      throws Exception {
     EnvironmentDto dto =
         objectMapper.readValue(
             "{\"id\":" + environmentId + ",\"name\":\"agent-env\",\"enabled\":true,"
@@ -409,7 +470,11 @@ class AgentDeployIT extends HeliosIntegrationTest {
     RepositoryContext.setRepositoryId(String.valueOf(REPO));
     try {
       transactionTemplate.executeWithoutResult(
-          tx -> environmentService.updateEnvironment(environmentId, dto));
+          tx -> {
+            environmentService.updateEnvironment(environmentId, dto);
+            environmentRepository.flush();
+            beforeCommit.run();
+          });
     } finally {
       RepositoryContext.clear();
     }

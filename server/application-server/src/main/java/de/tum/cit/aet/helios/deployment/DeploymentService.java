@@ -41,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -49,6 +50,7 @@ import lombok.extern.log4j.Log4j2;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 @Log4j2
@@ -77,6 +79,7 @@ public class DeploymentService {
   private final UserRepository userRepository;
   private final DeploymentLogChunkRepository logChunkRepository;
   private final TumIdentityPolicy tumIdentityPolicy;
+  private final TransactionTemplate transactionTemplate;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -137,11 +140,18 @@ public class DeploymentService {
       agentPlan = validateAgentDeployRequest(environment, deployRequest);
     }
 
-    environment = lockEnvironment(environment);
+    final Environment target = lockEnvironment(environment);
     if (agentMethod) {
-      queueAgentDeployment(environment, deployRequest, agentPlan);
+      final AgentDeployPlan plan = agentPlan;
+      withEnvironmentRowLock(
+          target,
+          () -> {
+            queueAgentDeployment(target, deployRequest, plan);
+            return null;
+          });
       return;
     }
+    environment = target;
     Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
 
     if (deploymentWorkflow == null) {
@@ -156,16 +166,38 @@ public class DeploymentService {
             deployRequest.commitSha());
 
     HeliosDeployment heliosDeployment =
-        createHeliosDeployment(
-            environment,
-            deployRequest,
-            optionalPullRequest,
-            HeliosDeployment.Status.WAITING,
-            null);
+        withEnvironmentRowLock(
+            target,
+            () ->
+                createHeliosDeployment(
+                    target,
+                    deployRequest,
+                    optionalPullRequest,
+                    HeliosDeployment.Status.WAITING,
+                    null));
     Map<String, Object> workflowParams = createWorkflowParams(deployRequest, environment);
 
     dispatchWorkflow(
         environment, deploymentWorkflow, deployRequest, workflowParams, heliosDeployment);
+  }
+
+  /**
+   * Runs {@code create} in a transaction holding the environment's row lock, which a change of the
+   * deployment method takes as well. Either the change waits and then sees the new deployment as
+   * active, or the deployment waits and is refused because the method it was validated for changed.
+   */
+  private <T> T withEnvironmentRowLock(Environment environment, Supplier<T> create) {
+    return transactionTemplate.execute(
+        status -> {
+          environmentRepository
+              .lockIfDeploymentMethod(environment.getId(), environment.getDeploymentMethod())
+              .orElseThrow(
+                  () ->
+                      new ResponseStatusException(
+                          HttpStatus.CONFLICT,
+                          "The deployment method of this environment changed. Please try again."));
+          return create.get();
+        });
   }
 
   private void validateDeployRequest(DeployRequest deployRequest) {

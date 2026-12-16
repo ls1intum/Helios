@@ -605,6 +605,7 @@ public class EnvironmentService {
    *     no environment is found with the specified ID
    * @throws EnvironmentException if the environment is locked and cannot be disabled
    */
+  @Transactional
   public Optional<EnvironmentDto> updateEnvironment(Long id, EnvironmentDto environmentDto)
       throws EnvironmentException {
     return environmentRepository
@@ -684,6 +685,9 @@ public class EnvironmentService {
               }
               if (environmentDto.deploymentMethod() != null
                   && environmentDto.deploymentMethod() != environment.getDeploymentMethod()) {
+                // Same row lock as deployment creation: a deployment created concurrently is
+                // either committed (and seen as active here) or waits and is refused afterwards.
+                environmentRepository.lockById(environment.getId());
                 rejectMethodChangeWhileDeploymentActive(environment);
                 environment.setDeploymentMethod(environmentDto.deploymentMethod());
               }
