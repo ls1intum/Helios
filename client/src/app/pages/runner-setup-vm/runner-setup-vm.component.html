@@ -112,8 +112,8 @@
       <p>The fields of an environment entry:</p>
       <ul class="list-disc pl-6 flex flex-col gap-1" data-testid="config-fields">
         <li>
-          <code>&lt;environment-name&gt;</code>: the name of the environment exactly as Helios shows it (for example <code>artemis-test1.artemis.cit.tum.de</code>). The Helios
-          Runner refuses jobs of environments that are not listed.
+          <code>&lt;environment-name&gt;</code>: the name of the environment exactly as Helios shows it, case-sensitive (for example <code>artemis-test1.artemis.cit.tum.de</code>).
+          The Helios Runner refuses jobs of environments that are not listed.
         </li>
         <li><code>repository</code>: the only GitHub repository (<code>owner/name</code>) whose playbooks may run for this environment. Ask the maintainer for it.</li>
         <li><code>inventory</code>: the Ansible inventory file inside that repository, relative to its root.</li>
@@ -186,8 +186,10 @@
       </ol>
       <app-copy-block [text]="commands.restart" />
       <p>
-        Then assign the environment to the Helios Runner in Helios (the list replaces the current one, so include the environments it already serves), and continue with step 14:
+        Then assign the environment to the Helios Runner in Helios and continue with step 14. The list replaces the environments the Helios Runner serves in this repository, so
+        first look up their ids and include them:
       </p>
+      <app-copy-block [text]="listAgents()" />
       <app-copy-block [text]="assignEnvironments()" />
     </li>
   </ol>
