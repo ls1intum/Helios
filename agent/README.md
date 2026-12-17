@@ -24,7 +24,7 @@ Installation, configuration and operation are described in the operator guide
 | `internal/vault` | AppRole login and `revoke-self` against Vault (standard library only) |
 | `internal/api` | HTTP client for `/api/agent/**` |
 | `internal/runner` | Run `ansible-playbook` in its own process group, stream output, timeout/cancel; bounded log buffer |
-| `internal/loop` | Poll, validate, prepare (repository, Vault token), run serially, log batches and heartbeats, cancel, revoke, buffered status re-send |
+| `internal/loop` | Poll, validate, prepare (repository, Vault token), run serially, log batches and heartbeats (every 5 s without output, so a cancel arrives within about 5 s), cancel, revoke, buffered status re-send |
 | `config.example.yaml` | Annotated example configuration |
 | `packaging/helios-agent@.service` | systemd template unit, one Helios Runner per project (`helios-agent@<project>`, user `helios-agent-<project>`, config `/etc/helios-agent/<project>/config.yaml`); recommended |
 | `packaging/helios-agent.service` | systemd unit for a single runner on a VM (simple setups) |

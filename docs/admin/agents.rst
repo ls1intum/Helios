@@ -245,7 +245,10 @@ For an agent environment, note:
   reviewer is rejected) and need a linked TUM identity.
 - Users with write permission see the **live log**. Cancelling a waiting or queued deployment is
   immediate; cancelling a running one makes the agent stop the playbook's process group and report
-  ``CANCELLED``.
+  ``CANCELLED``. The agent learns of the cancel with its next log request, which it sends at least
+  every 5 s (an empty heartbeat while the playbook is quiet), so the cancel takes effect within about
+  5 s plus the playbook's stop grace period (10 s between ``SIGTERM`` and ``SIGKILL``). Until then
+  the Cancel button shows *Cancelling…* and stays disabled.
 
 Helios properties
 ~~~~~~~~~~~~~~~~~

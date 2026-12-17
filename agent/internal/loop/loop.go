@@ -26,8 +26,11 @@ import (
 
 // Defaults for Options.
 const (
-	DefaultLogInterval       = 2 * time.Second
-	DefaultHeartbeatInterval = 30 * time.Second
+	DefaultLogInterval = 2 * time.Second
+	// DefaultHeartbeatInterval matches the default poll interval: a cancel
+	// requested in Helios arrives with the answer to the next log request,
+	// so even a quiet playbook learns of it within about 5 s.
+	DefaultHeartbeatInterval = 5 * time.Second
 	DefaultMinBackoff        = time.Second
 	DefaultMaxBackoff        = time.Minute
 	DefaultShutdownTimeout   = 5 * time.Second

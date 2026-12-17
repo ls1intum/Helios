@@ -152,7 +152,7 @@ Authentication: `Authorization: Bearer agt-<id>-<secret>`, except `register`. Ev
 | `POST /jobs/{id}/status` | `{ "status": "DEPLOYMENT_SUCCESS" \| "FAILED" \| "CANCELLED" }` | `200 { "cancelRequested" }`; `400` other status; `404` not owned; `409` different terminal status |
 | `POST /jobs/{id}/log` | `{ "lines": [...], "phase": "RUNNING" }`, ≤ 64 KiB; an empty list is a **heartbeat**. `phase` is sent once the playbook runs: the first such request starts the DEPLOYMENT step (claiming the job starts PRE-DEPLOYMENT) | `200 { "cancelRequested" }`; `404`; `413` too large |
 
-The stored log is capped at 5 MiB per deployment, then truncated with a marker line. While a job runs the agent does not poll: log and status calls count as contact, and the agent sends an empty log request if 30 s pass without output. Helios then also refreshes the deployment's `statusUpdatedAt`, so Helios's existing 20-minute staleness rule does not mark a long, quiet deployment `UNKNOWN`.
+The stored log is capped at 5 MiB per deployment, then truncated with a marker line. While a job runs the agent does not poll: log and status calls count as contact, and the agent sends an empty log request (heartbeat) if 5 s pass without output. Helios then also refreshes the deployment's `statusUpdatedAt` (written at most once per 30 s), so Helios's existing 20-minute staleness rule does not mark a long, quiet deployment `UNKNOWN`. Since a cancel reaches the agent only in the answer to a log request, it takes effect within about 5 s plus the playbook's stop grace period (10 s between `SIGTERM` and `SIGKILL`); meanwhile the latest deployment carries `cancelRequested: true` and the UI shows *Cancelling…*.
 
 ### 5.2 Administration API (`/api/agents`, repository admin)
 
@@ -291,7 +291,7 @@ A single static Go binary, `helios-agent -config <path>`, run as a systemd servi
 | `internal/playbooks` | Update the clone (no shell) and return the revision. |
 | `internal/vault` | AppRole login and `revoke-self`. Standard library only. |
 | `internal/runner` | Build the command from an allow-listed environment, run it **without a shell**, stream output, enforce the timeout, kill the process group on timeout or cancel. |
-| `internal/loop` | Poll, validate, prepare, run serially, batch logs (≤ 64 KiB every 2 s), heartbeat, honour `cancelRequested`, buffer and re-send status and log. |
+| `internal/loop` | Poll, validate, prepare, run serially, batch logs (≤ 64 KiB every 2 s), heartbeat after 5 s without output, honour `cancelRequested`, buffer and re-send status and log. |
 
 **Validation.** The environment name must be a key of the allow-list and the SHA must match `^[0-9a-f]{40}$`; otherwise the job is reported `FAILED` with a log line and nothing is executed. Nothing from the job is ever interpreted as command, path or option.
 

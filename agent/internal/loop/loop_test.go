@@ -661,11 +661,11 @@ func TestLoop_quietJob_sendsHeartbeat(t *testing.T) {
 	opts := fastOptions(run)
 	opts.Clock = clock
 	opts.LogInterval = 2 * time.Second
-	opts.HeartbeatInterval = 30 * time.Second
+	opts.HeartbeatInterval = 0 // the default
 	start(t, testConfig(t), f, opts)
 
 	<-started
-	for i := 0; i < 35; i++ { // 70 s of fake time in 2 s ticks
+	for i := 0; i < 10; i++ { // 20 s of fake time in 2 s ticks
 		clock.Advance(2 * time.Second)
 	}
 	close(release)
@@ -678,8 +678,9 @@ func TestLoop_quietJob_sendsHeartbeat(t *testing.T) {
 			heartbeats++
 		}
 	}
-	if heartbeats < 2 {
-		t.Fatalf("got %d heartbeats in 70 s of silence, want >= 2 (logs: %+v)", heartbeats, logs)
+	// A heartbeat about every 5 s, so a cancel reaches a quiet job quickly.
+	if heartbeats < 3 {
+		t.Fatalf("got %d heartbeats in 20 s of silence, want >= 3 (logs: %+v)", heartbeats, logs)
 	}
 }
 
