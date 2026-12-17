@@ -231,7 +231,7 @@ func (l *agentLoop) handle(ctx context.Context, job api.Job) {
 // status. If Helios is unreachable the playbook starts anyway; the log ticks
 // during the run keep checking for a cancel.
 func (l *agentLoop) checkBeforeRun(ctx context.Context, jobID int64, buf *runner.LogBuffer) (status string, stop bool) {
-	_, cancel, err := l.sendLogs(ctx, jobID, buf, true, "")
+	_, cancel, err := l.sendLogs(ctx, jobID, buf, true, true, "")
 	switch {
 	case cancel:
 		l.logf("job %d: cancel requested in Helios before the playbook started", jobID)
@@ -389,7 +389,7 @@ wait:
 			if abandoned || now.Before(nextAttempt) {
 				continue
 			}
-			sent, cancel, err := l.sendLogs(ctx, job.JobID, buf, now.Sub(lastSend) >= l.opts.HeartbeatInterval, api.PhaseRunning)
+			sent, cancel, err := l.sendLogs(ctx, job.JobID, buf, now.Sub(lastSend) >= l.opts.HeartbeatInterval, true, api.PhaseRunning)
 			if sent {
 				lastSend = now
 			}
@@ -446,8 +446,11 @@ wait:
 // heartbeat when there is nothing to send and one is due. Retryable failures
 // put the batch back. Batches Helios rejects as malformed or too large are
 // dropped. It reports whether anything reached Helios and whether a cancel
-// was requested. Every request carries phase (see api.PhaseRunning).
-func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBuffer, heartbeat bool, phase string) (sent, cancel bool, err error) {
+// was requested. Every request carries phase (see api.PhaseRunning). With
+// stopOnCancel it returns as soon as Helios requests a cancel, so the caller
+// can stop the playbook before the rest of a backlog is sent; finish drains
+// the remainder afterwards.
+func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBuffer, heartbeat, stopOnCancel bool, phase string) (sent, cancel bool, err error) {
 	for {
 		batch := buf.Take(runner.MaxBatchBytes)
 		if batch == nil {
@@ -461,6 +464,9 @@ func (l *agentLoop) sendLogs(ctx context.Context, jobID int64, buf *runner.LogBu
 		case err == nil:
 			sent = true
 			cancel = cancel || c
+			if cancel && stopOnCancel {
+				return sent, cancel, nil
+			}
 		case api.Retryable(err) || ctx.Err() != nil:
 			buf.Requeue(batch)
 			return sent, cancel, err
@@ -495,7 +501,7 @@ func (l *agentLoop) finish(ctx context.Context, jobID int64, buf *runner.LogBuff
 		logFailures int
 	)
 	for {
-		_, _, err := l.sendLogs(ctx, jobID, buf, false, phase)
+		_, _, err := l.sendLogs(ctx, jobID, buf, false, false, phase)
 		var se *api.StatusError
 		switch {
 		case err == nil || ctx.Err() != nil:
@@ -557,7 +563,7 @@ func (l *agentLoop) finishOnShutdown(jobID int64, buf *runner.LogBuffer, status,
 	defer cancel()
 
 	logCtx, cancelLog := context.WithTimeout(budget, l.opts.ShutdownTimeout/2)
-	_, _, err := l.sendLogs(logCtx, jobID, buf, false, phase)
+	_, _, err := l.sendLogs(logCtx, jobID, buf, false, false, phase)
 	cancelLog()
 	if err != nil {
 		l.logf("job %d: shutting down; could not send the remaining log (%v)", jobID, err)

@@ -695,6 +695,35 @@ func TestLoop_cancelFlag_postsCancelled(t *testing.T) {
 	waitFor(t, "CANCELLED", hasStatus(f, "3:CANCELLED"))
 }
 
+func TestLoop_cancelFlag_stopsThePlaybookBeforeTheBacklogIsSent(t *testing.T) {
+	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
+	logCalls := func() int {
+		_, logs, _, _, _ := f.snapshot()
+		return len(logs)
+	}
+	var atCancel, atStop int
+	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
+		// A backlog of several 64 KiB batches, then a cancel in Helios.
+		line := strings.Repeat("x", 1023)
+		for i := 0; i < 4*runner.MaxBatchBytes/1024; i++ {
+			logf(line)
+		}
+		atCancel = logCalls()
+		f.cancelRequested.Store(true)
+		<-ctx.Done()
+		atStop = logCalls()
+		return runner.Cancelled, ctx.Err()
+	}
+	start(t, testConfig(t), f, fastOptions(run))
+	waitFor(t, "CANCELLED", hasStatus(f, "3:CANCELLED"))
+	if got := atStop - atCancel; got != 1 {
+		t.Fatalf("%d log requests between the cancel and stopping the playbook, want 1 (the one answered with the cancel)", got)
+	}
+	if lines := f.allLogLines(3); len(lines) < 4*runner.MaxBatchBytes/1024 {
+		t.Fatalf("only %d of the buffered lines reached Helios after the cancel", len(lines))
+	}
+}
+
 func TestLoop_cancelFlag_viaHeartbeat(t *testing.T) {
 	f := newFakeHelios(t, testJob(3, "env-a", goodSha))
 	run := func(ctx context.Context, spec runner.RunSpec, logf func(string)) (runner.Result, error) {
