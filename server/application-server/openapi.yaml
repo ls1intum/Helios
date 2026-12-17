@@ -1860,6 +1860,8 @@ components:
         estimatedDeployDurationSeconds:
           type: integer
           format: int32
+        cancelRequested:
+          type: boolean
         timer:
           $ref: "#/components/schemas/DeploymentTimerDto"
       required:

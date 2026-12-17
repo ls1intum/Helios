@@ -111,6 +111,8 @@ public record EnvironmentDto(
     @NonNull private final DeploymentType type;
     private final Integer estimatedPreDeployDurationSeconds;
     private final Integer estimatedDeployDurationSeconds;
+    /** True once a cancellation of a running Helios Runner deployment was requested. */
+    private final Boolean cancelRequested;
     @Getter(AccessLevel.NONE)
     private final DeploymentTimerDto timer;
 
@@ -156,6 +158,7 @@ public record EnvironmentDto(
           union.getType(),
           estimatedPreDeploy,
           estimatedDeploy,
+          union.getCancelRequested(),
           DeploymentTimerMapper.fromUnion(union, estimate));
     }
 

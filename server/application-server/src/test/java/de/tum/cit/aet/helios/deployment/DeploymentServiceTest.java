@@ -1067,6 +1067,17 @@ public class DeploymentServiceTest {
   }
 
   @Test
+  public void cancel_alreadyCancelRequestedAgentDeployment_succeedsAgain() {
+    givenAgentDeployment(HeliosDeployment.Status.IN_PROGRESS);
+    heliosDeployment.setCancelRequested(true);
+
+    deploymentService.cancelAgentDeployment(1L);
+
+    assertTrue(heliosDeployment.isCancelRequested());
+    assertEquals(HeliosDeployment.Status.IN_PROGRESS, heliosDeployment.getStatus());
+  }
+
+  @Test
   public void cancel_terminal_returns409() {
     givenAgentDeployment(HeliosDeployment.Status.DEPLOYMENT_SUCCESS);
 
