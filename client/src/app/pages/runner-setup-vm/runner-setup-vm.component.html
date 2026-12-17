@@ -9,6 +9,10 @@
 </app-page-heading>
 
 <div class="max-w-4xl flex flex-col gap-8 text-sm">
+  <p data-testid="setup-scripts">
+    VM operators can let the <a [href]="setupScriptsDocLink" target="_blank" rel="noopener noreferrer" class="underline underline-offset-2">setup scripts</a> do these steps:
+    <code>helios-runner-setup-vm</code>, <code>helios-runner-add-project</code> and <code>helios-runner-add-environment</code>.
+  </p>
   <section class="flex flex-col gap-2" data-testid="runner-per-project">
     <h3 class="text-lg font-semibold">One Helios Runner per project</h3>
     <p>

@@ -35,6 +35,9 @@ export class RunnerSetupVmComponent {
   playbookGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/playbook`);
   heliosGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/helios`);
 
+  /** The scripts that automate this guide, for the VM operator. */
+  readonly setupScriptsDocLink = 'https://github.com/ls1intum/Helios/blob/staging/docs/admin/helios-runner-scripts.rst';
+
   /** Done once per VM, shared by all Helios Runners on it. */
   readonly vmCommands = {
     packages: 'sudo apt-get update && sudo apt-get install -y git python3-venv openssh-client',

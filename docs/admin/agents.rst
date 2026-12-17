@@ -332,7 +332,8 @@ the environments of that project. An annotated example for the project ``artemis
        holding the AppRole ``role_id`` and ``secret_id``. If the section is present, all three keys
        are required. Without it, the agent does not log in to Vault and jobs run without a Vault token.
    * - ``environments``
-     - The allow-list, see below.
+     - The allow-list, see below. It may be empty (``environments: {}``): the agent then registers
+       and polls, but rejects every job.
 
 Per environment:
 
@@ -488,6 +489,8 @@ Installing the agent with systemd
 ---------------------------------
 
 The agent is a single static Go binary, started as ``helios-agent -config <path>``.
+``helios-agent -config <path> -check-config`` only validates the configuration (exit code ``0`` or
+``1``).
 It needs ``git`` and ``ansible-playbook`` on the host (see :ref:`agents-ansible`).
 
 A host runs **one agent per project**. A project is one repository in Helios: an agent serves the
@@ -504,7 +507,9 @@ the same host. ``<project>`` is a short lower-case name such as ``artemis``
   ``agent/packaging/helios-agent@.service``.
 
 The in-app VM guide (*Setup Helios Runner*, step 3) shows every command; it is for the VM operator
-only. The Helios steps (create the agent, check it is online, assign environments, switch the
+only. The scripts ``helios-runner-setup-vm``, ``helios-runner-add-project`` and
+``helios-runner-add-environment`` in ``agent/packaging/scripts`` automate these steps, see
+:doc:`helios-runner-scripts`. The Helios steps (create the agent, check it is online, assign environments, switch the
 deployment method) are in the Helios guide (step 2) for the project admin.
 ``agent/packaging/helios-agent.service`` remains for a host with a single agent (user
 ``helios-agent``, ``/etc/helios-agent/config.yaml``, ``/var/lib/helios-agent``).

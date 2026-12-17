@@ -24,6 +24,12 @@ describe('RunnerSetupVmComponent', () => {
     expect(section.textContent).toContain('cannot be assigned environments of another repository');
   });
 
+  it('should point VM operators to the setup scripts', () => {
+    const hint: HTMLElement = fixture.nativeElement.querySelector('[data-testid="setup-scripts"]');
+    expect(hint.textContent).toContain('helios-runner-add-project');
+    expect(hint.querySelector('a')?.getAttribute('href')).toBe('https://github.com/ls1intum/Helios/blob/staging/docs/admin/helios-runner-scripts.rst');
+  });
+
   it('should explain that environment names must match Helios exactly', () => {
     const fields: HTMLElement = fixture.nativeElement.querySelector('[data-testid="config-fields"]');
     expect(fields.textContent).toContain('exactly as Helios shows it');
