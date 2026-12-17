@@ -46,9 +46,6 @@
           <p-button severity="secondary" label="Setup Helios Runner" (click)="runnerSetupDialogVisible.set(true)">
             <i-tabler name="server-bolt" size="1.5rem"></i-tabler>
           </p-button>
-          @if (runnerSetupDialogVisible()) {
-            <app-runner-setup-choice [(isVisible)]="runnerSetupDialogVisible" [repositoryId]="repositoryId" />
-          }
         }
         <p-button severity="secondary" label="Sync Environments" (click)="syncEnvironments()" pTooltip="May take a moment after changes were made on GitHub" tooltipPosition="top">
           <i-tabler name="refresh" size="1.5rem"></i-tabler>
@@ -57,6 +54,11 @@
     }
   }
 </div>
+
+<!-- Outside the button row: as a flex item it would add a gap and shift the buttons while open. -->
+@if (runnerSetupDialogVisible() && currentRepositoryId(); as repositoryId) {
+  <app-runner-setup-choice [(isVisible)]="runnerSetupDialogVisible" [repositoryId]="repositoryId" />
+}
 
 @if (!environmentQuery.isPending()) {
   @if (filteredEnvironments().length === 0) {
