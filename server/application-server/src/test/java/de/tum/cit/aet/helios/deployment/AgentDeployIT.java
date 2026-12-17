@@ -413,7 +413,7 @@ class AgentDeployIT extends HeliosIntegrationTest {
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
       // The method change is saved but not yet committed while the deploy runs.
-      Future<?> change =
+      final Future<?> change =
           pool.submit(
               () -> {
                 updateMethodInTransaction(
@@ -426,7 +426,7 @@ class AgentDeployIT extends HeliosIntegrationTest {
                 return null;
               });
       assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
-      Future<?> deployment = pool.submit(() -> deploy(AGENT_ENV, SHA));
+      final Future<?> deployment = pool.submit(() -> deploy(AGENT_ENV, SHA));
       Thread.sleep(500);
       commit.countDown();
       change.get(10, TimeUnit.SECONDS);
