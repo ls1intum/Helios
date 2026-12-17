@@ -2,6 +2,10 @@
 //
 // Usage: helios-agent -config /etc/helios-agent/config.yaml
 //
+// With -check-config it only loads and validates the configuration and exits
+// with 0 (valid) or 1 (invalid); the setup scripts use this before they
+// install a changed config.yaml.
+//
 // On the first start HELIOS_ENROLLMENT_TOKEN must hold the one-time
 // enrollment token; the agent registers, stores its own token in token_file
 // (mode 0600) and ignores the variable on later starts.
@@ -42,6 +46,7 @@ func runMain(args []string, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "path to config.yaml (required)")
 	showVersion := flags.Bool("version", false, "print the version and exit")
+	checkConfig := flags.Bool("check-config", false, "validate the configuration, then exit with 0 (valid) or 1 (invalid)")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -50,14 +55,22 @@ func runMain(args []string, stderr io.Writer) int {
 		return 0
 	}
 	if *configPath == "" {
-		fmt.Fprintln(stderr, "usage: helios-agent -config <path>")
+		fmt.Fprintln(stderr, "usage: helios-agent -config <path> [-check-config]")
 		return 2
 	}
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		logger.Printf("configuration error: %v", err)
+		if *checkConfig {
+			fmt.Fprintf(stderr, "configuration error: %v\n", err)
+		} else {
+			logger.Printf("configuration error: %v", err)
+		}
 		return 1
+	}
+	if *checkConfig {
+		fmt.Fprintf(stderr, "configuration %s is valid: %d allow-listed environment(s)\n", *configPath, len(cfg.Environments))
+		return 0
 	}
 
 	// Read the enrollment token once and remove it from the environment so
@@ -74,6 +87,9 @@ func runMain(args []string, stderr io.Writer) int {
 	}
 	logger.Printf("helios-agent %s starting: Helios %s, %d allow-listed environment(s), repositories in %s, %s",
 		version, cfg.HeliosURL, len(cfg.Environments), cfg.RepositoriesDir, vaultInfo)
+	if len(cfg.Environments) == 0 {
+		logger.Printf("warning: no environment is allow-listed; every job is rejected until one is added to %s", *configPath)
+	}
 
 	client := api.New(cfg.HeliosURL, "", nil)
 	token, err := obtainToken(ctx, client, cfg.TokenFile, enrollmentToken, logger)

@@ -83,7 +83,8 @@ type Config struct {
 	// RepositoriesDir is absolute after Load; each repository is cloned into
 	// <RepositoriesDir>/<owner>/<name>.
 	RepositoriesDir string
-	// Environments is the allow-list, keyed by the exact Helios environment name.
+	// Environments is the allow-list, keyed by the exact Helios environment
+	// name. It may be empty; every job is then rejected.
 	Environments map[string]EnvConfig
 	// Vault is nil when the config has no vault section; jobs then run
 	// without a Vault token.
@@ -254,9 +255,9 @@ func (fc fileConfig) validate() (Config, error) {
 		fail("vault section is empty; set vault.address, vault.role_id_file and vault.secret_id_file or remove it")
 	}
 
-	if len(fc.Environments) == 0 {
-		fail("environments must list at least one environment (the allow-list)")
-	}
+	// An empty allow-list is valid: the agent then registers and polls, but
+	// rejects every job. helios-runner-add-project starts a runner this way
+	// before its first environment is added.
 	names := make([]string, 0, len(fc.Environments))
 	for name := range fc.Environments {
 		names = append(names, name)

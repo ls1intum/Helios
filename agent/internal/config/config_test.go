@@ -199,9 +199,21 @@ func TestLoad_rejectsMissingTokenFile(t *testing.T) {
 	mustFail(t, strings.Replace(validYAML, "token_file: /var/lib/helios-agent/token\n", "", 1), "token_file")
 }
 
-func TestLoad_rejectsEmptyAllowList(t *testing.T) {
+func TestLoad_acceptsEmptyAllowList(t *testing.T) {
 	idx := strings.Index(validYAML, "environments:")
-	mustFail(t, validYAML[:idx], "environments")
+	for name, content := range map[string]string{
+		"missing key": validYAML[:idx],
+		"empty map":   validYAML[:idx] + "environments: {}\n",
+		"null":        validYAML[:idx] + "environments:\n",
+	} {
+		cfg, err := Load(writeConfig(t, content))
+		if err != nil {
+			t.Fatalf("%s: Load: %v", name, err)
+		}
+		if len(cfg.Environments) != 0 {
+			t.Fatalf("%s: Environments = %v, want none", name, cfg.Environments)
+		}
+	}
 }
 
 func TestLoad_missingFile(t *testing.T) {

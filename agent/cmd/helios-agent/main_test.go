@@ -107,3 +107,29 @@ func TestRunMain_configErrorExitsNonZero(t *testing.T) {
 		t.Fatal("expected a non-zero exit code without -config")
 	}
 }
+
+func TestRunMain_checkConfig(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.yaml")
+	os.WriteFile(valid, []byte("helios_url: https://helios.example\ntoken_file: "+filepath.Join(dir, "token")+"\nenvironments: {}\n"), 0o600)
+	var out bytes.Buffer
+	if code := runMain([]string{"-check-config", "-config", valid}, &out); code != 0 {
+		t.Fatalf("valid config: exit %d, output %q", code, out.String())
+	}
+	if !strings.Contains(out.String(), "is valid: 0 allow-listed environment(s)") {
+		t.Fatalf("output = %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "token")); err == nil {
+		t.Fatal("-check-config must not register or write the token file")
+	}
+
+	invalid := filepath.Join(dir, "invalid.yaml")
+	os.WriteFile(invalid, []byte("helios_url: http://helios.example\ntoken_file: /x\n"), 0o600)
+	out.Reset()
+	if code := runMain([]string{"-check-config", "-config", invalid}, &out); code != 1 {
+		t.Fatalf("invalid config: exit %d, want 1", code)
+	}
+	if !strings.Contains(out.String(), "helios_url must be an https URL") {
+		t.Fatalf("output = %q", out.String())
+	}
+}
