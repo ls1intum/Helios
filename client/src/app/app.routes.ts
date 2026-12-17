@@ -64,6 +64,11 @@ export const routes: Routes = [
                 canActivate: [maintainerGuard],
               },
               {
+                path: 'runner-setup/helios',
+                loadComponent: () => import('./pages/runner-setup-helios/runner-setup-helios.component').then(m => m.RunnerSetupHeliosComponent),
+                canActivate: [maintainerGuard],
+              },
+              {
                 path: 'runner-setup/playbook',
                 loadComponent: () => import('./pages/runner-setup-playbook/runner-setup-playbook.component').then(m => m.RunnerSetupPlaybookComponent),
                 canActivate: [maintainerGuard],
