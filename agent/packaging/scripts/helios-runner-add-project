@@ -136,6 +136,7 @@ read_secret() {
 
 enrollment_token=""
 github_token=""
+github_token_stored=0
 if [ "$DRY_RUN" = 0 ]; then
 	if [ "$registered" = 0 ]; then
 		enrollment_token="$(read_secret "Enrollment token (enr-..., input hidden)")"
@@ -146,6 +147,7 @@ if [ "$DRY_RUN" = 0 ]; then
 	if [ "$private" = 1 ]; then
 		if [ -s "$R$github_token_file" ] && [ "$replace_github_token" = 0 ]; then
 			github_token="$(trim "$(cat "$R$github_token_file")")"
+			github_token_stored=1
 		else
 			github_token="$(read_secret "GitHub token with read access to $repository (input hidden)")"
 			[ -n "$github_token" ] || die "no GitHub token given; --private needs one with read access to $repository"
@@ -163,16 +165,27 @@ fi
 # A wrong GitHub token must fail now, not at the first deployment, and must not be kept.
 if [ "$DRY_RUN" = 0 ] && [ "$private" = 1 ]; then
 	note "+ check read access of the GitHub token to $repository"
+	api_body="$(mktemp)"
 	api_code="$(printf 'header = "Authorization: token %s"\n' "$github_token" |
-		curl -sS --config - -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repository")" || true
+		curl -sS --config - -o "$api_body" -w '%{http_code}' "https://api.github.com/repos/$repository")" || true
+	bad_credentials=0
+	grep -q 'Bad credentials' "$api_body" 2>/dev/null && bad_credentials=1
+	rm -f "$api_body"
 	case "$api_code" in
 	200) ;;
 	401 | 403 | 404)
-		if [ -e "$R$github_token_file" ]; then
+		# Only a token GitHub rejects as such is removed; a rate limit, an SSO
+		# authorization or a missing repository (403, 404) keep the stored one.
+		if [ "$github_token_stored" = 1 ] && { [ "$api_code" = 401 ] || [ "$bad_credentials" = 1 ]; }; then
 			rm -f "$R$github_token_file"
-			note "removed the stored GitHub token $github_token_file"
+			note "removed the stored GitHub token $github_token_file (GitHub rejects it)"
 		fi
-		die "the GitHub token cannot read $repository (HTTP $api_code); run this script again with a token that has read access to it"
+		case "$api_code:$bad_credentials" in
+		401:* | 403:1) reason="GitHub rejects the token (bad credentials)" ;;
+		403:0) reason="GitHub refuses access: rate limit, or the token is not authorized for the organization's SSO" ;;
+		*) reason="the repository does not exist or the token has no read access to it" ;;
+		esac
+		die "the GitHub token cannot read $repository (HTTP $api_code: $reason); run this script again when it is fixed$([ "$github_token_stored" = 1 ] && [ -e "$R$github_token_file" ] && printf ' (the stored token was kept; --replace-github-token asks for a new one)')"
 		;;
 	*) die "checking the GitHub token failed (HTTP ${api_code:-none}); check that api.github.com is reachable, then run this script again" ;;
 	esac
@@ -182,7 +195,7 @@ tmpdir=""
 dropin_written=0
 cleanup() {
 	if [ -n "$tmpdir" ]; then rm -rf "$tmpdir"; fi
-	if [ "$dropin_written" = 1 ]; then
+	if [ "$dropin_written" = 1 ] && [ "$DRY_RUN" = 0 ]; then
 		rm -f "$R$enrollment_env" "$R$dropin"
 		rmdir "$R$dropin_dir" 2>/dev/null || true
 		systemctl daemon-reload || true

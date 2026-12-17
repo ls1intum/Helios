@@ -109,6 +109,7 @@ done
 case "$url" in
 https://api.github.com/*)
 	[ "$config" = 1 ] && cat > "$STUB_STATE/curl-api-config"
+	[ -n "$out" ] && printf '%s' "${STUB_GITHUB_BODY:-{\}}" > "$out"
 	printf '%s' "${STUB_GITHUB_STATUS:-200}"; exit 0 ;;
 esac
 [ "$config" = 1 ] && cat > "$STUB_STATE/curl-config"
@@ -550,7 +551,7 @@ func TestAddProject_wrongGitHubTokenIsNotKept(t *testing.T) {
 	e.extra = []string{"STUB_GITHUB_STATUS=404"}
 	out, code := e.run(enrollmentToken+"\n"+githubToken+"\n", "helios-runner-add-project", "--project", "artemis",
 		"--helios-url", "https://helios.example.org", "--repository", "ls1intum/artemis-ansible", "--private")
-	if code == 0 || !strings.Contains(out, "the GitHub token cannot read ls1intum/artemis-ansible (HTTP 404)") {
+	if code == 0 || !strings.Contains(out, "the GitHub token cannot read ls1intum/artemis-ansible (HTTP 404: the repository does not exist") {
 		t.Fatalf("exit %d, output:\n%s", code, out)
 	}
 	assertNotContains(t, "output", out, githubToken, enrollmentToken)
@@ -558,9 +559,35 @@ func TestAddProject_wrongGitHubTokenIsNotKept(t *testing.T) {
 		t.Errorf("a run with a wrong GitHub token changed files:\n%s", after)
 	}
 
-	// A stored token that stopped working is removed; --replace-github-token asks for a new one.
+	// A stored token is kept on a 404 and on a 403 that is no credentials problem (rate limit, SSO).
 	e.extra = nil
 	e.addProject(enrollmentToken+"\n"+githubToken+"\n", "--private")
+	for _, c := range []struct{ status, body, want string }{
+		{"404", `{"message":"Not Found"}`, "the repository does not exist or the token has no read access"},
+		{"403", `{"message":"API rate limit exceeded"}`, "rate limit, or the token is not authorized for the organization's SSO"},
+	} {
+		e.extra = []string{"STUB_GITHUB_STATUS=" + c.status, "STUB_GITHUB_BODY=" + c.body}
+		out, code = e.run("", "helios-runner-add-project", "--project", "artemis",
+			"--helios-url", "https://helios.example.org", "--repository", "ls1intum/artemis-ansible", "--private")
+		if code == 0 || !strings.Contains(out, c.want) || !strings.Contains(out, "the stored token was kept") {
+			t.Errorf("HTTP %s: exit %d, output:\n%s", c.status, code, out)
+		}
+		if got := e.read("etc/helios-agent/artemis/github-token"); got != githubToken+"\n" {
+			t.Errorf("HTTP %s: github-token = %q, want it kept", c.status, got)
+		}
+	}
+	// A 403 with "Bad credentials" removes it, like a 401.
+	e.extra = []string{"STUB_GITHUB_STATUS=403", `STUB_GITHUB_BODY={"message":"Bad credentials"}`}
+	out, code = e.run("", "helios-runner-add-project", "--project", "artemis",
+		"--helios-url", "https://helios.example.org", "--repository", "ls1intum/artemis-ansible", "--private")
+	if code == 0 || !strings.Contains(out, "bad credentials") || e.exists("etc/helios-agent/artemis/github-token") {
+		t.Fatalf("403 Bad credentials: exit %d, output:\n%s", code, out)
+	}
+	assertNotContains(t, "output", out, githubToken)
+	e.extra = nil
+	e.addProject(githubToken+"\n", "--private")
+
+	// A stored token GitHub rejects (401) is removed; --replace-github-token asks for a new one.
 	e.extra = []string{"STUB_GITHUB_STATUS=401"}
 	out, code = e.run("", "helios-runner-add-project", "--project", "artemis",
 		"--helios-url", "https://helios.example.org/", "--repository", "ls1intum/artemis-ansible", "--private")
