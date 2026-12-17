@@ -407,7 +407,10 @@ export class EnvironmentListViewComponent implements OnDestroy {
         header: 'Cancel Deployment',
         message: `Are you sure you want to cancel the ongoing deployment to ${environment.name}?`,
         accept: () => {
-          const heliosDeploymentId = environment.latestDeployment!.id;
+          const heliosDeploymentId = environment.latestDeployment?.id;
+          if (heliosDeploymentId === undefined) {
+            return;
+          }
           this.setCancelling(heliosDeploymentId, true);
           this.cancelDeploymentMutation.mutate({ body: { heliosDeploymentId } });
         },
