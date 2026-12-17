@@ -3,7 +3,6 @@ import { RouterLink } from '@angular/router';
 import { CopyBlockComponent } from '@app/components/copy-block/copy-block.component';
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
 import { DividerModule } from 'primeng/divider';
-import { TagModule } from 'primeng/tag';
 
 /** The system user of the project's Helios Runner. */
 const AGENT_USER = 'helios-agent-<project>';
@@ -17,7 +16,8 @@ const UNIT = 'helios-agent@<project>';
 const AS_AGENT = `sudo -u ${AGENT_USER} env HOME=${AGENT_HOME}`;
 
 /**
- * Guide for the operator of the VM that runs the Helios Runners. A VM runs one Helios Runner per project,
+ * Guide for the operator of the VM that runs the Helios Runners (step ③ of the setup). The project admin does
+ * the Helios part in the Helios guide and hands over the enrollment token and environment details. A VM runs one Helios Runner per project,
  * each with its own system user, home, SSH keys, configuration and systemd instance
  * (`helios-agent@<project>`). The guide is split into what is done once per VM and what is repeated for
  * every project. It follows what was done on the test VM: one-line commands (long heredocs break in some
@@ -25,7 +25,7 @@ const AS_AGENT = `sudo -u ${AGENT_USER} env HOME=${AGENT_HOME}`;
  */
 @Component({
   selector: 'app-runner-setup-vm',
-  imports: [PageHeadingComponent, CopyBlockComponent, DividerModule, RouterLink, TagModule],
+  imports: [PageHeadingComponent, CopyBlockComponent, DividerModule, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './runner-setup-vm.component.html',
 })
@@ -33,6 +33,7 @@ export class RunnerSetupVmComponent {
   repositoryId = input.required({ transform: numberAttribute });
 
   playbookGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/playbook`);
+  heliosGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/helios`);
 
   /** Done once per VM, shared by all Helios Runners on it. */
   readonly vmCommands = {
@@ -135,19 +136,4 @@ ProtectSystem=full
 [Install]
 WantedBy=multi-user.target
 `;
-
-  /** The admin API needs the repository header: it decides the admin role and which environments may be assigned. */
-  private repositoryHeaders = computed(() => `-H "Authorization: Bearer <admin-token>" -H "X-Repository-Id: ${this.repositoryId()}"`);
-
-  createAgent = computed(
-    () =>
-      `curl -sS -X POST <helios-url>/api/agents ${this.repositoryHeaders()} -H "Content-Type: application/json" -d '{"name":"<project>-runner","environmentIds":[<environment-id>]}'`
-  );
-
-  assignEnvironments = computed(
-    () =>
-      `curl -sS -X PUT <helios-url>/api/agents/<agent-id>/environments ${this.repositoryHeaders()} -H "Content-Type: application/json" -d '{"environmentIds":[<environment-id>]}'`
-  );
-
-  listAgents = computed(() => `curl -sS <helios-url>/api/agents ${this.repositoryHeaders()}`);
 }

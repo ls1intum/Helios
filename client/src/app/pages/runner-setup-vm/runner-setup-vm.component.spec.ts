@@ -29,11 +29,15 @@ describe('RunnerSetupVmComponent', () => {
     expect(fields.textContent).toContain('exactly as Helios shows it');
   });
 
-  it('should explain how to add an environment later with a restart and an assignment', () => {
+  it('should explain how to add an environment later with a restart, then tell the project admin', () => {
     const section: HTMLElement = fixture.nativeElement.querySelector('[data-testid="add-environment"]');
     expect(section.textContent).toContain('sudo systemctl restart helios-agent@<project>');
-    expect(section.textContent).toContain('/api/agents/<agent-id>/environments');
-    expect(section.textContent).toContain('X-Repository-Id: 7');
+    expect(section.textContent).toContain('tell the project admin');
+  });
+
+  it('should contain no Helios admin calls', () => {
+    expect(fixture.nativeElement.textContent).not.toContain('/api/agents');
+    expect(fixture.nativeElement.textContent).not.toContain('X-Repository-Id');
   });
 
   it('should install a systemd template that runs each project as its own user', () => {
@@ -54,13 +58,18 @@ describe('RunnerSetupVmComponent', () => {
     expect(project.textContent).toContain('sudo rm -r /etc/systemd/system/helios-agent@<project>.service.d');
   });
 
-  it('should say who does each step and where', () => {
-    const roles: HTMLElement = fixture.nativeElement.querySelector('[data-testid="roles"]');
-    expect(roles.textContent).toContain('VM operator');
-    expect(roles.textContent).toContain('Project admin');
-    const stepRoles: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('[data-testid="step-roles"]'));
-    expect(stepRoles).toHaveLength(16);
-    expect(stepRoles[11].textContent).toContain('In Helios: project admin');
-    expect(stepRoles[0].textContent).toContain('On the VM: VM operator');
+  it('should list what the VM operator receives and link to the Helios guide', () => {
+    const intro: HTMLElement = fixture.nativeElement.querySelector('[data-testid="intro"]');
+    expect(intro.textContent).toContain('VM operator');
+    expect(intro.querySelector('[data-testid="handover"]')?.textContent).toContain('enrollment token');
+    expect(intro.querySelector('a')?.getAttribute('href')).toBe('/repo/7/environment/runner-setup/helios');
+  });
+
+  it('should start with the enrollment token from the project admin and then tell the project admin', () => {
+    const project: HTMLElement = fixture.nativeElement.querySelector('[data-testid="once-per-project"]');
+    const steps: HTMLElement[] = Array.from(project.querySelectorAll(':scope > li'));
+    const firstStart = steps.find(step => step.textContent?.includes('Start the Helios Runner for the first time'));
+    expect(firstStart?.textContent).toContain('enrollment token from the project admin');
+    expect(steps[steps.length - 1].textContent).toContain('14. Tell the project admin');
   });
 });
