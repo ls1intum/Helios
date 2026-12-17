@@ -61,4 +61,10 @@ describe('RunnerSetupHeliosComponent', () => {
     expect(add.textContent).toContain('X-Repository-Id: 7');
     expect(add.textContent).toContain('inventory group');
   });
+
+  it('should give a replacement a new name and have it enrolled again on the VM', () => {
+    const replace = section('replace-runner');
+    expect(replace.textContent).toContain('<project>-runner-2');
+    expect(replace.textContent).toContain('/var/lib/helios-agent-<project>/token');
+  });
 });

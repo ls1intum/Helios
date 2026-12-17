@@ -72,4 +72,10 @@ describe('RunnerSetupVmComponent', () => {
     expect(firstStart?.textContent).toContain('enrollment token from the project admin');
     expect(steps[steps.length - 1].textContent).toContain('14. Tell the project admin');
   });
+
+  it('should explain how to enroll a replaced Helios Runner again', () => {
+    const reEnroll: HTMLElement = fixture.nativeElement.querySelector('[data-testid="re-enroll"]');
+    expect(reEnroll.textContent).toContain('new enrollment token');
+    expect(fixture.nativeElement.textContent).toContain('sudo rm /var/lib/helios-agent-<project>/token');
+  });
 });

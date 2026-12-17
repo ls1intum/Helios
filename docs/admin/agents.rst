@@ -207,7 +207,12 @@ Other administration calls:
    2. Release its environments: ``PUT /api/agents/<old-id>/environments`` with
       ``{"environmentIds": []}``. A disabled agent still owns its environments, so assigning them
       to another agent is refused with ``409`` until this is done.
-   3. Create the replacement with those environments and enroll it as described above.
+   3. Create the replacement with those environments under a **new name** (for example
+      ``<project>-runner-2``): the disabled agent keeps its name, and a duplicate name is refused
+      with ``409``.
+   4. Re-enroll on the host: the VM operator receives the new enrollment token, removes the old
+      token file (``sudo rm /var/lib/helios-agent-<project>/token``) and repeats the first start
+      (drop-in with ``HELIOS_ENROLLMENT_TOKEN``, restart, remove the drop-in).
 
    Re-enabling a disabled agent does not make its old token valid again.
 

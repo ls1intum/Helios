@@ -53,8 +53,8 @@
     <li class="flex flex-col gap-2" data-testid="create-runner">
       <h3 class="text-lg font-semibold">2. Create the Helios Runner</h3>
       <p>
-        Run this anywhere with access to Helios. Name the Helios Runner after the project, <code>&lt;project&gt;-runner</code>, and list the ids of its environments. The
-        environments must belong to this repository and must not be served by another Helios Runner.
+        Run this anywhere with access to Helios. Name the Helios Runner after the project, <code>&lt;project&gt;-runner</code>, and list the ids of its environments. The name must
+        be unique, also among disabled Helios Runners. The environments must belong to this repository and must not be served by another Helios Runner.
       </p>
       <app-copy-block [text]="createAgent()" />
       <p>
@@ -114,5 +114,14 @@
     </p>
     <app-copy-block [text]="disableAgent()" />
     <app-copy-block [text]="releaseEnvironments()" />
+    <p>
+      The disabled Helios Runner keeps its name, so give the new one a new name, for example <code>&lt;project&gt;-runner-2</code>; creating it with the old name fails with
+      <code>409</code>.
+    </p>
+    <p>
+      The new Helios Runner must be enrolled on the VM again. Send the VM operator the new enrollment token over a private channel. They remove the old token file
+      <code>/var/lib/helios-agent-&lt;project&gt;/token</code> and repeat the first start of the VM guide (drop-in with the new token, restart, remove the drop-in). Switch nothing;
+      the environments keep their Deployment Method.
+    </p>
   </section>
 </div>

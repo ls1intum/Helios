@@ -67,6 +67,7 @@ export class RunnerSetupVmComponent {
     dropIn: `sudo systemctl edit ${UNIT}`,
     start: `sudo systemctl daemon-reload && sudo systemctl enable --now ${UNIT}`,
     registrationLog: `sudo journalctl -u ${UNIT} -n 50 --no-pager`,
+    removeToken: `sudo rm ${AGENT_HOME}/token`,
     removeDropIn: `sudo rm -r /etc/systemd/system/${UNIT}.service.d && sudo systemctl daemon-reload && sudo systemctl restart ${UNIT}`,
     follow: `sudo journalctl -u ${UNIT} -f`,
     restart: `sudo systemctl restart ${UNIT}`,

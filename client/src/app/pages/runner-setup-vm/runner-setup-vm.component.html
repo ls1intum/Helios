@@ -137,7 +137,8 @@
       <app-copy-block [text]="commands.sshDir" />
       <app-copy-block [text]="commands.sshKey" />
       <p>
-        Give the public key to whoever manages the server. They add it for a deployment user, ideally with sudo rights limited to the one command the playbook runs (for example
+        Give the printed public key to whoever manages the target servers (often also the ITG); they add it on the server for a deployment user, ideally with sudo rights limited to
+        the one command the playbook runs (for example
         <code>/usr/bin/bash /opt/artemis/artemis-docker.sh restart *</code>).
       </p>
       <app-copy-block [text]="commands.sshPublicKey" />
@@ -204,6 +205,15 @@
         On start the Helios Runner reads <code>HELIOS_ENROLLMENT_TOKEN</code> once, registers with Helios, stores its access token in
         <code>/var/lib/helios-agent-&lt;project&gt;/token</code> and removes the variable from its environment. When the log shows the registration, remove the drop-in and restart:
       </p>
+      <app-copy-block [text]="commands.registrationLog" />
+      <app-copy-block [text]="commands.removeDropIn" />
+      <p data-testid="re-enroll">
+        If the project admin replaced the Helios Runner, they send you a new enrollment token. Remove the old token file, add the drop-in with the new token, restart, and remove
+        the drop-in once the log shows the registration:
+      </p>
+      <app-copy-block [text]="commands.removeToken" />
+      <app-copy-block [text]="commands.dropIn" />
+      <app-copy-block [text]="commands.restart" />
       <app-copy-block [text]="commands.registrationLog" />
       <app-copy-block [text]="commands.removeDropIn" />
     </li>
