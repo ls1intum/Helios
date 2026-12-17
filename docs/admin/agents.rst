@@ -17,7 +17,7 @@ For the design background see the System Design and Requirements documents in
 Overview
 --------
 
-Every environment in Helios has a **deployment method**, chosen by a maintainer in the
+Every environment in Helios has a **deployment method**, chosen by an admin in the
 environment's edit form:
 
 .. list-table::
@@ -144,6 +144,19 @@ Creating an agent and enrolling it
 
 Agents are managed by repository admins and only within the caller's repository.
 
+Setting up a Helios Runner involves three roles, in this order (*Setup Helios Runner* on the
+environment list opens one in-app guide per role):
+
+#. **Maintainer** (playbook guide): writes the playbook and sets the playbook location in Helios.
+#. **Project admin** (Helios guide; an admin of the project's repository or a Helios admin): creates
+   the agent and sends the VM operator the enrollment token (over a private channel), the Helios URL,
+   the project name, each environment's name and inventory group, and the playbook repository and
+   whether it is private.
+#. **VM operator** (VM guide; for example the local ITG): installs and starts the agent with the
+   enrollment token and tells the project admin when it is online.
+#. **Project admin** again: checks that the agent is ``online`` and only then switches the
+   environments' deployment method to Helios Runner. Switched earlier, deployments wait in the queue.
+
 #. **Create the agent.** Use the API as a repository admin (the endpoint requires the same
    authentication as the rest of the Helios API, for example the ``Authorization`` header of a
    logged-in admin and the ``X-Repository-Id`` header):
@@ -201,7 +214,7 @@ Other administration calls:
 Choosing the deployment method of an environment
 ------------------------------------------------
 
-A maintainer opens the environment's edit form and selects **Helios Runner** instead of
+An admin opens the environment's edit form and selects **Helios Runner** instead of
 **GitHub + Gateway**. The setting can be changed back at any time; the next deployment uses the
 method that is selected at that moment.
 
@@ -485,7 +498,9 @@ the same host. ``<project>`` is a short lower-case name such as ``artemis``
 - the systemd instance ``helios-agent@<project>`` of the template unit
   ``agent/packaging/helios-agent@.service``.
 
-The in-app VM guide (*Setup Helios Runner*, "Set up a runner VM") shows every command.
+The in-app VM guide (*Setup Helios Runner*, step 3) shows every command; it is for the VM operator
+only. The Helios steps (create the agent, check it is online, assign environments, switch the
+deployment method) are in the Helios guide (step 2) for the project admin.
 ``agent/packaging/helios-agent.service`` remains for a host with a single agent (user
 ``helios-agent``, ``/etc/helios-agent/config.yaml``, ``/var/lib/helios-agent``).
 
@@ -513,9 +528,8 @@ The in-app VM guide (*Setup Helios Runner*, "Set up a runner VM") shows every co
    ``/var/lib/helios-agent-<project>/repositories``. The agent creates its clones itself. For a
    private playbook repository, add ``/etc/helios-agent/<project>/github-token`` (mode ``0640``,
    ``root:helios-agent-<project>``).
-#. Create the agent in Helios with the project's environments, for example named
-   ``<project>-runner``.
-#. For the **first start only**, provide the enrollment token to the service, for example with a
+#. For the **first start only**, provide the enrollment token from the project admin (who created
+   the agent in Helios with the project's environments, named ``<project>-runner``) to the service, for example with a
    drop-in file (``systemctl edit helios-agent@<project>``)::
 
       [Service]
@@ -525,12 +539,15 @@ The in-app VM guide (*Setup Helios Runner*, "Set up a runner VM") shows every co
    ``journalctl -u helios-agent@<project>`` for the registration, then **remove the drop-in**
    (``rm -r /etc/systemd/system/helios-agent@<project>.service.d``), run ``systemctl daemon-reload``
    and restart. The token file now holds the agent's own token.
-#. Verify in Helios (``GET /api/agents``) that the agent is ``online``.
+#. Tell the project admin that the agent is running. They verify in Helios (``GET /api/agents``)
+   that it is ``online`` and then switch the environments to Helios Runner.
 
-To add an environment to a project later, give its agent access to the new servers, add the
-environment to ``/etc/helios-agent/<project>/config.yaml``, run
-``systemctl restart helios-agent@<project>`` and assign the environment with
-``PUT /api/agents/{id}/environments`` (the list replaces the current one).
+To add an environment to a project later, the project admin assigns it with
+``PUT /api/agents/{id}/environments`` (the list replaces the current one) and sends the VM operator
+its name and inventory group. The VM operator gives the agent access to the new servers, adds the
+environment to ``/etc/helios-agent/<project>/config.yaml``, runs
+``systemctl restart helios-agent@<project>`` and tells the project admin, who then switches the
+environment.
 
 Operations:
 
