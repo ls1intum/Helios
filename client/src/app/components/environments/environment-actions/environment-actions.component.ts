@@ -44,6 +44,8 @@ export class EnvironmentActionsComponent {
   readonly deployable = input<boolean>(false);
   readonly canViewAllEnvironments = input<boolean>(false);
   readonly timeUntilReservationExpires = input<number | undefined>(undefined);
+  /** A cancellation of the latest deployment was sent and has not been answered yet. */
+  readonly cancelPending = input<boolean>(false);
 
   // Convert outputs to signal outputs
   readonly deploy = output<Event>();
@@ -185,8 +187,11 @@ export class EnvironmentActionsComponent {
     return this.isUnlockBlockingDeployment(this.environment().latestDeployment) && !this.canUnlockStaleDeployment();
   });
 
+  /** A Helios Runner deployment whose cancellation is being sent or was already requested. */
+  readonly isCancelling = computed(() => isAgentDeployment(this.environment()) && (this.cancelPending() || !!this.environment().latestDeployment?.cancelRequested));
+
   readonly canCancelDeployment = computed(() => {
-    if (!this.isDeploymentInProgress() || !this.canActOnDeployments()) {
+    if (!this.isDeploymentInProgress() || !this.canActOnDeployments() || this.isCancelling()) {
       return false;
     }
     // Helios Runner deployments have no GitHub workflow run; they are cancelled by Helios deployment id.
@@ -236,6 +241,9 @@ export class EnvironmentActionsComponent {
   }
 
   getCancelDeploymentToolTip() {
+    if (this.isCancelling()) {
+      return 'Cancellation requested; the Helios Runner stops the playbook shortly.';
+    }
     if (!this.canCancelDeployment()) {
       return 'Cancelling deployment is not possible.';
     }

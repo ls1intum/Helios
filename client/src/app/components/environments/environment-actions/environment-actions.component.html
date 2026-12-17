@@ -25,7 +25,7 @@
           >
             <div class="flex items-center">
               <i-tabler name="x" class="w-4 h-4 mr-1.5 shrink-0" />
-              <span>Cancel</span>
+              <span>{{ isCancelling() ? 'Cancelling…' : 'Cancel' }}</span>
             </div>
           </p-button>
         } @else if (!isDeploymentInProgress()) {

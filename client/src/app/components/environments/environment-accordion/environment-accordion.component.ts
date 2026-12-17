@@ -65,6 +65,8 @@ export class EnvironmentAccordionComponent {
   readonly canViewAllEnvironments = input<boolean>(false);
   readonly timeUntilReservationExpires = input<number | undefined>(undefined);
   readonly isLockedByCurrentUser = input<boolean>(false);
+  /** A cancellation of the latest deployment was sent and has not been answered yet. */
+  readonly cancelPending = input<boolean>(false);
 
   readonly deploy = output<EnvironmentDto>();
   readonly unlock = output<{ event: Event; environment: EnvironmentDto }>();

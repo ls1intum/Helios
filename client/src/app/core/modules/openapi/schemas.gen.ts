@@ -219,6 +219,9 @@ export const EnvironmentDeploymentSchema = {
       type: 'integer',
       format: 'int32',
     },
+    cancelRequested: {
+      type: 'boolean',
+    },
     timer: {
       $ref: '#/components/schemas/DeploymentTimerDto',
     },

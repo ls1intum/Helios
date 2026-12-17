@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { EnvironmentDto } from '@app/core/modules/openapi';
+import { client } from '@app/core/modules/openapi/client.gen';
 import { getAllEnabledEnvironmentsQueryKey, getAllEnvironmentsQueryKey, getEnvironmentReviewersQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { DateService } from '@app/core/services/date.service';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
@@ -238,6 +239,66 @@ describe('EnvironmentListViewComponent', () => {
         })
       );
       expect(mutate).toHaveBeenCalledWith({ body: { workflowRunId: 777 } });
+    });
+
+    describe('pending state', () => {
+      let resolveCancel: (response: Response) => void;
+      let fetchMock: ReturnType<typeof vi.fn>;
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+      beforeEach(() => {
+        fetchMock = vi.fn(async (request: Request) => {
+          if (request.url.endsWith('/api/deployments/cancel')) {
+            return new Promise<Response>(resolve => (resolveCancel = resolve));
+          }
+          // The refetch after a successful cancel: the server now reports the requested cancellation.
+          return json([agentEnvironment({ latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS', cancelRequested: true } })]);
+        });
+        client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
+        vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockImplementation(options => {
+          options.accept?.();
+          return TestBed.inject(ConfirmationService);
+        });
+      });
+
+      afterEach(() => client.setConfig({ fetch: undefined as unknown as typeof fetch }));
+
+      async function settle() {
+        await vi.waitFor(() => expect(fixture.componentInstance.cancelDeploymentMutation.isPending()).toBe(false));
+        await fixture.whenStable();
+      }
+
+      it('marks the deployment as cancelling while the request is pending', async () => {
+        const component = fixture.componentInstance;
+        component.cancelDeployment(agentEnvironment());
+
+        expect(component.isCancelPending(agentEnvironment())).toBe(true);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      });
+
+      it('clears the pending state when the request fails', async () => {
+        const component = fixture.componentInstance;
+        component.cancelDeployment(agentEnvironment());
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+        resolveCancel(json({ message: 'boom' }, 500));
+        await settle();
+
+        expect(component.isCancelPending(agentEnvironment())).toBe(false);
+      });
+
+      it('requests the cancellation, refetches the environments and reports it', async () => {
+        const component = fixture.componentInstance;
+        const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+        component.cancelDeployment(agentEnvironment());
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+        resolveCancel(json('Deployment cancellation requested successfully'));
+        await vi.waitFor(() => expect(component.isCancelPending(agentEnvironment())).toBe(false));
+
+        expect(add).toHaveBeenCalledWith({ severity: 'success', summary: 'Cancellation requested', detail: 'The Helios Runner stops the deployment within a few seconds.' });
+        expect(component.environmentQuery.data()?.[0].latestDeployment?.cancelRequested).toBe(true);
+      });
     });
   });
 });

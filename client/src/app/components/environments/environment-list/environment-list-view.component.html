@@ -103,6 +103,7 @@
                     [canViewAllEnvironments]="!!canViewAllEnvironments()"
                     [timeUntilReservationExpires]="timeUntilReservationExpires().get(environment.id)"
                     [isLockedByCurrentUser]="isCurrentUserLocked(environment)"
+                    [cancelPending]="isCancelPending(environment)"
                     (deploy)="deployEnvironment($event)"
                     (unlock)="onUnlockEnvironment($event.event, $event.environment)"
                     (extend)="extendLock($event.event, $event.environment)"

@@ -143,6 +143,45 @@ describe('EnvironmentActionsComponent', () => {
     expect(component.canCancelDeployment()).toBe(false);
   });
 
+  describe('requested cancellation', () => {
+    const agentRunning = (overrides: Partial<EnvironmentDeployment> = {}) => deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined, ...overrides });
+
+    it('disables cancel once the server reports a requested cancellation', () => {
+      setEnvironment(agentRunning({ cancelRequested: true }), { deploymentMethod: 'AGENT' });
+
+      expect(component.isCancelling()).toBe(true);
+      expect(component.canCancelDeployment()).toBe(false);
+      expect(component.getCancelDeploymentToolTip()).toBe('Cancellation requested; the Helios Runner stops the playbook shortly.');
+    });
+
+    it('disables cancel while the cancellation request is pending', () => {
+      setEnvironment(agentRunning({ cancelRequested: false }), { deploymentMethod: 'AGENT' });
+      fixture.componentRef.setInput('cancelPending', true);
+
+      expect(component.canCancelDeployment()).toBe(false);
+      expect(component.getCancelDeploymentToolTip()).toBe('Cancellation requested; the Helios Runner stops the playbook shortly.');
+    });
+
+    it('enables cancel again when the pending request failed', () => {
+      setEnvironment(agentRunning(), { deploymentMethod: 'AGENT' });
+      fixture.componentRef.setInput('cancelPending', true);
+      expect(component.canCancelDeployment()).toBe(false);
+
+      fixture.componentRef.setInput('cancelPending', false);
+
+      expect(component.canCancelDeployment()).toBe(true);
+      expect(component.getCancelDeploymentToolTip()).toBe('This will cancel the ongoing deployment.');
+    });
+
+    it('leaves GitHub deployments unaffected', () => {
+      setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true }), { deploymentMethod: 'GITHUB' });
+      fixture.componentRef.setInput('cancelPending', true);
+
+      expect(component.isCancelling()).toBe(false);
+      expect(component.canCancelDeployment()).toBe(true);
+    });
+  });
+
   it('does not block unlock for active pure GitHub deployments without a status update timestamp', () => {
     const activeGitHubDeployment = deployment('IN_PROGRESS', {
       type: 'GITHUB',
@@ -322,6 +361,16 @@ describe('EnvironmentActionsComponent', () => {
       const deployButton = () =>
         Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(button => button.textContent?.includes('Deploy')) as HTMLButtonElement | undefined;
       const hint = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="playbook-missing-hint"]') as HTMLAnchorElement | null;
+
+      it('renders a disabled Cancelling… button for a requested cancellation', async () => {
+        setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined, cancelRequested: true }), { deploymentMethod: 'AGENT', locked: false });
+        await fixture.whenStable();
+
+        const button = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.includes('Cancelling…')) as
+          HTMLButtonElement | undefined;
+        expect(button).toBeTruthy();
+        expect(button!.disabled).toBe(true);
+      });
 
       it('disables Deploy and links the hint to the playbook guide', async () => {
         isMaintainer = true;

@@ -93,6 +93,7 @@
           [deployable]="deployable()"
           [canViewAllEnvironments]="canViewAllEnvironments()"
           [timeUntilReservationExpires]="timeUntilReservationExpires()"
+          [cancelPending]="cancelPending()"
           (deploy)="onDeploy($event)"
           (unlock)="onUnlock($event)"
           (extend)="onExtend($event)"

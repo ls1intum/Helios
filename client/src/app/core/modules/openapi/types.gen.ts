@@ -70,6 +70,7 @@ export type EnvironmentDeployment = {
   type: 'GITHUB' | 'HELIOS';
   estimatedPreDeployDurationSeconds?: number;
   estimatedDeployDurationSeconds?: number;
+  cancelRequested?: boolean;
   timer?: DeploymentTimerDto;
 };
 
