@@ -81,6 +81,11 @@ export class EnvironmentAccordionComponent {
   readonly latestDeploymentId = computed(() => this.environment().latestDeployment?.id);
   /** The log is only readable with write permission (the server enforces the same rule). */
   readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());
+  /**
+   * GitHub workflow job details only exist for the GitHub method; a Helios Runner environment may still carry the run link of an
+   * earlier GitHub deployment, which GitHub may no longer find.
+   */
+  readonly showWorkflowJobs = computed(() => this.environment().deploymentMethod !== 'AGENT');
 
   onDeploy(event: Event) {
     event.stopPropagation();

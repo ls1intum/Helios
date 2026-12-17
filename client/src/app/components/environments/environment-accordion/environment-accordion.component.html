@@ -133,7 +133,9 @@
           <div class="grow">
             <app-deployment-stepper [deployment]="environment().latestDeployment" [agent]="environment().deploymentMethod === 'AGENT'" class="w-full" />
 
-            <app-workflow-jobs-status [latestDeployment]="environment().latestDeployment" />
+            @if (showWorkflowJobs()) {
+              <app-workflow-jobs-status [latestDeployment]="environment().latestDeployment" />
+            }
 
             @if (showAgentLog() && latestDeploymentId(); as deploymentId) {
               <app-agent-log [heliosDeploymentId]="deploymentId" [state]="environment().latestDeployment?.state" />

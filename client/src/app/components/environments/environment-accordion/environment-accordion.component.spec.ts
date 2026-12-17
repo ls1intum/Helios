@@ -226,6 +226,16 @@ describe('EnvironmentAccordionComponent', () => {
       expect(host().querySelector('app-agent-log')).toBeNull();
     });
 
+    it.each([
+      ['AGENT', false],
+      ['GITHUB', true],
+      [undefined, true],
+    ] as const)('shows the GitHub workflow job status only for GitHub environments (%s)', async (deploymentMethod, shown) => {
+      const githubRun = { id: 13, type: 'HELIOS' as const, state: 'FAILURE' as const, ref: 'main', workflowRunHtmlUrl: 'https://github.com/ls1intum/repo/actions/runs/42' };
+      await updateEnvironment({ deploymentMethod, latestDeployment: githubRun });
+      expect(!!host().querySelector('app-workflow-jobs-status')).toBe(shown);
+    });
+
     it('does not show the log panel for GitHub deployments', async () => {
       await updateEnvironment({ deploymentMethod: 'GITHUB', latestDeployment: agentDeployment });
       expect(host().querySelector('app-agent-log')).toBeNull();
