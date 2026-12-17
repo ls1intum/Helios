@@ -11,7 +11,9 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"helios-agent/internal/config"
 )
@@ -85,6 +87,9 @@ restart)
 	dropin="$HELIOS_RUNNER_ROOT/etc/systemd/system/$2.service.d/helios-runner-enrollment.conf"
 	if [ -f "$dropin" ]; then
 		cat "$dropin" > "$STUB_STATE/dropin-seen"
+		envfile="$(sed -n 's/^EnvironmentFile=//p' "$dropin")"
+		cat "$HELIOS_RUNNER_ROOT$envfile" > "$STUB_STATE/envfile-seen"
+		if [ -n "${STUB_HANG:-}" ]; then touch "$STUB_STATE/hanging"; sleep 1; fi
 		if [ -z "${STUB_NO_REGISTER:-}" ]; then
 			mkdir -p "$HELIOS_RUNNER_ROOT/var/lib/helios-agent-$project"
 			echo agt-stub > "$HELIOS_RUNNER_ROOT/var/lib/helios-agent-$project/token"
@@ -96,11 +101,16 @@ if [ -n "${STUB_JOURNAL_FAIL:-}" ]; then
 	echo "startup error: registration failed (the enrollment token is unknown or was already used if this is HTTP 401): HTTP 401"
 fi`,
 	"curl": `
-out=""; config=0
+out=""; config=0; url=""
 while [ $# -gt 0 ]; do
-	case "$1" in -o) out="$2"; shift ;; --config) config=1; shift ;; esac
+	case "$1" in -o) out="$2"; shift ;; --config) config=1; shift ;; -*) ;; *) url="$1" ;; esac
 	shift
 done
+case "$url" in
+https://api.github.com/*)
+	[ "$config" = 1 ] && cat > "$STUB_STATE/curl-api-config"
+	printf '%s' "${STUB_GITHUB_STATUS:-200}"; exit 0 ;;
+esac
 [ "$config" = 1 ] && cat > "$STUB_STATE/curl-config"
 if [ -n "${STUB_REQUIREMENTS:-}" ]; then echo "collections: []" > "$out"; printf 200; else printf 404; fi`,
 	"runuser": `
@@ -115,6 +125,7 @@ echo "ssh-ed25519 AAAAC3stub$(basename "$f") $c" > "$f.pub"`,
 	"ssh": `
 for a in "$@"; do host="$prev"; prev="$a"; done
 case " ${STUB_SSH_FAIL:-} " in *" $host "*) echo "Permission denied (publickey)." >&2; exit 255 ;; esac`,
+	"pgrep": `[ -n "${STUB_DEPLOYING:-}" ]`,
 	"python3": `
 if [ "$1" = -m ] && [ "$2" = venv ]; then
 	mkdir -p "$3/bin"
@@ -157,12 +168,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) run(stdin, script string, args ...string) (string, int) {
 	e.t.Helper()
 	cmd := exec.Command("bash", append([]string{filepath.Join(scriptsDir, script)}, args...)...)
-	cmd.Env = append(os.Environ(),
-		"HELIOS_RUNNER_ROOT="+e.root,
-		"PATH="+e.stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"STUB_LOG="+e.log, "STUB_STATE="+e.state,
-		"HELIOS_RUNNER_REGISTRATION_TIMEOUT=3", "HELIOS_RUNNER_SETTLE_SECONDS=0")
-	cmd.Env = append(cmd.Env, e.extra...)
+	cmd.Env = e.environ()
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -175,6 +181,14 @@ func (e *env) run(stdin, script string, args ...string) (string, int) {
 		e.t.Fatalf("running %s: %v", script, err)
 	}
 	return out.String(), code
+}
+
+func (e *env) environ() []string {
+	return append(append(os.Environ(),
+		"HELIOS_RUNNER_ROOT="+e.root,
+		"PATH="+e.stubs+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"STUB_LOG="+e.log, "STUB_STATE="+e.state,
+		"HELIOS_RUNNER_REGISTRATION_TIMEOUT=3", "HELIOS_RUNNER_SETTLE_SECONDS=0"), e.extra...)
 }
 
 func (e *env) mustRun(stdin, script string, args ...string) string {
@@ -381,21 +395,29 @@ func TestAddProject_registersPrivateProjectWithoutLeakingTokens(t *testing.T) {
 		}
 	}
 
-	// The enrollment token reached the service only through the drop-in, which is gone again.
+	// The enrollment token reached the service only through a root-only environment file that the
+	// drop-in references (Environment= would be visible to every user), and both are gone again.
 	seen, _ := os.ReadFile(filepath.Join(e.state, "dropin-seen"))
-	if string(seen) != "[Service]\nEnvironment=HELIOS_ENROLLMENT_TOKEN="+enrollmentToken+"\n" {
+	if string(seen) != "[Service]\nEnvironmentFile=/etc/helios-agent/artemis/enrollment.env\n" {
 		t.Errorf("drop-in seen by systemctl = %q", seen)
 	}
-	if e.exists("etc/systemd/system/helios-agent@artemis.service.d") {
-		t.Error("the enrollment drop-in was not removed")
+	envFile, _ := os.ReadFile(filepath.Join(e.state, "envfile-seen"))
+	if string(envFile) != "HELIOS_ENROLLMENT_TOKEN="+enrollmentToken+"\n" {
+		t.Errorf("environment file seen by systemctl = %q", envFile)
 	}
+	if e.exists("etc/systemd/system/helios-agent@artemis.service.d") || e.exists("etc/helios-agent/artemis/enrollment.env") {
+		t.Error("the enrollment drop-in or environment file was not removed")
+	}
+	assertContains(t, "stub log", e.stubLog(), "chown root:root "+e.root+"/etc/helios-agent/artemis/.helios-runner.")
+	apiConfig, _ := os.ReadFile(filepath.Join(e.state, "curl-api-config"))
+	assertContains(t, "curl config of the access check", string(apiConfig), "Authorization: token "+githubToken)
 	// The GitHub token reached curl on stdin only.
 	curlConfig, _ := os.ReadFile(filepath.Join(e.state, "curl-config"))
 	assertContains(t, "curl config", string(curlConfig), "Authorization: token "+githubToken)
 
 	log := e.stubLog()
 	assertContains(t, "stub log", log,
-		"useradd --system --home-dir /var/lib/helios-agent-artemis --create-home --shell /usr/sbin/nologin helios-agent-artemis",
+		"useradd --system --home-dir /var/lib/helios-agent-artemis --create-home --user-group --shell /usr/sbin/nologin helios-agent-artemis",
 		"chown root:helios-agent-artemis "+e.root+"/etc/helios-agent/artemis",
 		"https://raw.githubusercontent.com/ls1intum/artemis-ansible/release/1.0/requirements.yml",
 		"runuser -u helios-agent-artemis -- env HOME=/var/lib/helios-agent-artemis "+e.root+"/opt/helios-agent/venv/bin/ansible-galaxy install -r",
@@ -467,9 +489,10 @@ func TestAddProject_failedRegistration(t *testing.T) {
 	}
 	assertContains(t, "output", out, "the registration of helios-agent@artemis failed", "HTTP 401")
 	assertNotContains(t, "output", out, enrollmentToken, "is registered and running")
-	if e.exists("etc/systemd/system/helios-agent@artemis.service.d/helios-runner-enrollment.conf") {
-		t.Error("the enrollment drop-in was left behind")
+	if e.exists("etc/systemd/system/helios-agent@artemis.service.d/helios-runner-enrollment.conf") || e.exists("etc/helios-agent/artemis/enrollment.env") {
+		t.Error("the enrollment drop-in or environment file was left behind")
 	}
+	assertContains(t, "stub log", e.stubLog(), "systemctl disable --now helios-agent@artemis")
 
 	// Without any log line, the wait is bounded.
 	e = newEnv(t)
@@ -480,8 +503,82 @@ func TestAddProject_failedRegistration(t *testing.T) {
 	if code == 0 || !strings.Contains(out, "no registration within 3s") {
 		t.Fatalf("exit %d, output:\n%s", code, out)
 	}
-	if e.exists("etc/systemd/system/helios-agent@artemis.service.d") {
-		t.Error("the enrollment drop-in was left behind")
+	if e.exists("etc/systemd/system/helios-agent@artemis.service.d") || e.exists("etc/helios-agent/artemis/enrollment.env") {
+		t.Error("the enrollment drop-in or environment file was left behind")
+	}
+	assertContains(t, "stub log", e.stubLog(), "systemctl disable --now helios-agent@artemis")
+}
+
+func TestAddProject_interruptRemovesTheEnrollmentToken(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.setupVM()
+	e.extra = []string{"STUB_HANG=1", "STUB_NO_REGISTER=1"}
+	cmd := exec.Command("bash", filepath.Join(scriptsDir, "helios-runner-add-project"), "--project", "artemis",
+		"--helios-url", "https://helios.example.org", "--repository", "ls1intum/artemis-ansible")
+	cmd.Env = e.environ()
+	cmd.Stdin = strings.NewReader(enrollmentToken + "\n")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 100; i++ {
+		if _, err := os.Stat(filepath.Join(e.state, "hanging")); err == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !e.exists("etc/helios-agent/artemis/enrollment.env") {
+		t.Fatalf("the environment file should exist while the service starts:\n%s", out.String())
+	}
+	cmd.Process.Signal(syscall.SIGTERM)
+	err := cmd.Wait()
+	if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 130 {
+		t.Errorf("exit: %v, want 130\n%s", err, out.String())
+	}
+	if e.exists("etc/helios-agent/artemis/enrollment.env") || e.exists("etc/systemd/system/helios-agent@artemis.service.d") {
+		t.Error("an interrupted run left the enrollment token behind")
+	}
+}
+
+func TestAddProject_wrongGitHubTokenIsNotKept(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.setupVM()
+	before := e.snapshot()
+	e.extra = []string{"STUB_GITHUB_STATUS=404"}
+	out, code := e.run(enrollmentToken+"\n"+githubToken+"\n", "helios-runner-add-project", "--project", "artemis",
+		"--helios-url", "https://helios.example.org", "--repository", "ls1intum/artemis-ansible", "--private")
+	if code == 0 || !strings.Contains(out, "the GitHub token cannot read ls1intum/artemis-ansible (HTTP 404)") {
+		t.Fatalf("exit %d, output:\n%s", code, out)
+	}
+	assertNotContains(t, "output", out, githubToken, enrollmentToken)
+	if after := e.snapshot(); after != before {
+		t.Errorf("a run with a wrong GitHub token changed files:\n%s", after)
+	}
+
+	// A stored token that stopped working is removed; --replace-github-token asks for a new one.
+	e.extra = nil
+	e.addProject(enrollmentToken+"\n"+githubToken+"\n", "--private")
+	e.extra = []string{"STUB_GITHUB_STATUS=401"}
+	out, code = e.run("", "helios-runner-add-project", "--project", "artemis",
+		"--helios-url", "https://helios.example.org/", "--repository", "ls1intum/artemis-ansible", "--private")
+	if code == 0 || !strings.Contains(out, "HTTP 401") || e.exists("etc/helios-agent/artemis/github-token") {
+		t.Fatalf("exit %d, token file kept: %v, output:\n%s", code, e.exists("etc/helios-agent/artemis/github-token"), out)
+	}
+	e.extra = nil
+	e.addProject("ghp_second\n", "--private")
+	if got := e.read("etc/helios-agent/artemis/github-token"); got != "ghp_second\n" {
+		t.Errorf("github-token = %q", got)
+	}
+	e.addProject("ghp_third\n", "--private", "--replace-github-token")
+	if got := e.read("etc/helios-agent/artemis/github-token"); got != "ghp_third\n" {
+		t.Errorf("github-token after --replace-github-token = %q", got)
+	}
+	if _, code := e.run("", "helios-runner-add-project", "--project", "artemis", "--helios-url", "https://helios.example.org",
+		"--repository", "ls1intum/artemis-ansible", "--replace-github-token"); code == 0 {
+		t.Error("--replace-github-token without --private was accepted")
 	}
 }
 
@@ -568,7 +665,7 @@ func TestAddEnvironment_addsReplacesAndChecks(t *testing.T) {
 	assertContains(t, "config.yaml", e.read("etc/helios-agent/artemis/config.yaml"), `
 environments:
   "artemis-test1.artemis.cit.tum.de":
-    # helios-runner hosts: test1.example.org 10.0.0.7
+    # helios-runner hosts: 10.0.0.7 test1.example.org
     repository: "ls1intum/artemis-ansible"
     inventory: "hosts"
     inventory_group: "artemistest1"
@@ -590,10 +687,11 @@ environments:
 		"runuser -u helios-agent-artemis -- env HOME=/var/lib/helios-agent-artemis ssh-keygen -q -t ed25519 -N  -f "+e.root+"/"+ssh+"id_10_0_0_7 -C artemis-runner",
 		"systemctl restart helios-agent@artemis")
 
-	// The same again: nothing changes, no restart.
+	// The same again, with the hosts in another order: nothing changes, no restart.
 	before := e.snapshot()
 	e.resetLog()
-	out = e.mustRun("", "helios-runner-add-environment", addEnvArgs()...)
+	out = e.mustRun("", "helios-runner-add-environment", "--project", "artemis", "--environment", "artemis-test1.artemis.cit.tum.de",
+		"--inventory-group", "artemistest1", "--host", "10.0.0.7", "--host", "test1.example.org", "--host", "10.0.0.7", "--ssh-user", "deploy")
 	assertContains(t, "output", out, "already configured with these values", "has an entry for test1.example.org; kept")
 	assertNotContains(t, "stub log", e.stubLog(), "ssh-keygen", "systemctl")
 	if after := e.snapshot(); after != before {
@@ -636,6 +734,51 @@ environments:
 	if code == 0 || !strings.Contains(out, "environment 'unknown' is not in") {
 		t.Errorf("exit %d, output %q", code, out)
 	}
+}
+
+func TestAddEnvironment_restartWaitsForDeploymentAndRegistration(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.setupVM()
+	e.addProject(enrollmentToken + "\n")
+
+	// A running deployment is not interrupted unless --restart-now is given.
+	e.resetLog()
+	e.extra = []string{"STUB_DEPLOYING=1"}
+	out := e.mustRun("", "helios-runner-add-environment", addEnvArgs()...)
+	assertContains(t, "output", out, "A deployment is running; restart when it has finished: sudo systemctl restart helios-agent@artemis")
+	assertContains(t, "stub log", e.stubLog(), "pgrep -u helios-agent-artemis -f ansible-playbook")
+	assertNotContains(t, "stub log", e.stubLog(), "systemctl restart")
+	if len(e.loadConfig("artemis").Environments) != 1 {
+		t.Error("the validated config was not installed")
+	}
+	e.resetLog()
+	e.mustRun("", "helios-runner-add-environment", addEnvArgs("--timeout", "30m", "--replace", "--restart-now")...)
+	assertContains(t, "stub log", e.stubLog(), "systemctl restart helios-agent@artemis")
+
+	// A runner that never registered is not restarted.
+	if err := os.Remove(filepath.Join(e.root, "var/lib/helios-agent-artemis/token")); err != nil {
+		t.Fatal(err)
+	}
+	e.extra = nil
+	e.resetLog()
+	out = e.mustRun("", "helios-runner-add-environment", addEnvArgs("--timeout", "40m", "--replace")...)
+	assertContains(t, "output", out, "is not registered yet", "Finish helios-runner-add-project first")
+	assertNotContains(t, "stub log", e.stubLog(), "systemctl restart")
+}
+
+func TestAddEnvironment_warnsAboutAnotherSSHUser(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.setupVM()
+	e.addProject(enrollmentToken + "\n")
+	e.mustRun("", "helios-runner-add-environment", addEnvArgs()...)
+	out := e.mustRun("", "helios-runner-add-environment", "--project", "artemis", "--environment", "other",
+		"--inventory-group", "other", "--host", "test1.example.org", "--ssh-user", "admin")
+	assertContains(t, "output", out, "WARNING: ~/.ssh/config of helios-agent-artemis already has an entry for test1.example.org with the user deploy, not admin")
+	out = e.mustRun("", "helios-runner-add-environment", "--project", "artemis", "--environment", "third",
+		"--inventory-group", "third", "--host", "test1.example.org", "--ssh-user", "deploy")
+	assertNotContains(t, "output", out, "WARNING")
 }
 
 func TestAddEnvironment_dryRunChangesNothing(t *testing.T) {

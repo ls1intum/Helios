@@ -53,12 +53,14 @@ Use the values of the project admin's handover:
         --repository ls1intum/artemis-ansible [--branch main] [--private]
 
 It asks for the one-time **enrollment token** (``enr-…``) and, with ``--private``, for a GitHub
-token with read access to the playbook repository only. The input is hidden; tokens are never
-accepted as arguments. It creates the user ``helios-agent-<project>``, writes
+token with read access to the playbook repository only, which it checks against GitHub before it
+changes anything (a token that cannot read the repository is not kept; ``--replace-github-token``
+asks for a new one on a later run). The input is hidden; tokens are never accepted as arguments. It creates the user ``helios-agent-<project>``, writes
 ``/etc/helios-agent/<project>/config.yaml`` (still without environments, so the runner rejects
 every job), installs the Ansible collections of the repository's ``requirements.yml``, starts
-``helios-agent@<project>`` with the enrollment token, waits for the registration (at most 60 s),
-removes the token from the service and restarts it. When it reports
+``helios-agent@<project>`` with the enrollment token (in a file only root can read), waits for the
+registration (at most 60 s), removes the file and restarts the service. If the registration fails,
+it disables the service; run the script again with a new enrollment token. When it reports
 ``Helios Runner <project> is registered and running``, tell the project admin.
 
 Per environment: ``helios-runner-add-environment``
@@ -75,8 +77,9 @@ Optional: ``--host`` again for more servers, ``--repository`` (default: the one 
 ``helios-runner-add-project``), ``--inventory`` (default ``hosts``), ``--timeout`` (default
 ``20m``) and ``--replace`` to change an existing environment. It creates an SSH key and a
 ``~/.ssh/config`` entry per server for the runner's user, adds the environment to
-``config.yaml``, checks the file with the agent and restarts the runner (this interrupts a running
-deployment of the project).
+``config.yaml``, checks the file with the agent and restarts the runner. While a deployment of the
+project is running it does not restart (a restart would interrupt it) and tells you to run
+``sudo systemctl restart helios-agent@<project>`` later; ``--restart-now`` restarts anyway.
 
 Send each printed public key to whoever manages that server. Once they have installed it, check
 SSH (accepting the server's host key) and the service:

@@ -14,7 +14,7 @@ usage() {
 Usage: sudo $(basename "$0") --project <project> --environment <name> --inventory-group <group>
                        --host <host> [--host <host> ...] --ssh-user <user>
                        [--repository <owner/name>] [--inventory <path>] [--timeout <duration>]
-                       [--replace] [--dry-run]
+                       [--replace] [--restart-now] [--dry-run]
        sudo $(basename "$0") --check --project <project> --environment <name>
 
 Adds an environment from the project admin's handover to the Helios Runner of
@@ -23,8 +23,9 @@ a project (set up with helios-runner-add-project; safe to run again):
     helios-agent-<project>, unless they exist
   - adds the environment to $CONFIG_ROOT/<project>/config.yaml (refused if it
     exists with other values, unless --replace), validates it with the agent
-    and restarts helios-agent@<project> (this interrupts a running deployment
-    of the project)
+    and restarts helios-agent@<project>; while a deployment of the project
+    runs, it leaves the restart to you unless --restart-now is given (a
+    restart interrupts the deployment)
   - prints the public keys: send them to whoever manages the hosts
 
 Then, once the keys are installed on the hosts, run it with --check: it tests
@@ -41,6 +42,7 @@ Options:
   --inventory <path>         the inventory file in the repository (default: hosts)
   --timeout <duration>       maximum deployment time, e.g. 20m or 1h30m (default: 20m)
   --replace                  replace an existing environment of the same name
+  --restart-now              restart even while a deployment of the project is running
   --check                    test SSH to the hosts and the service instead
   --dry-run                  print every action without changing anything
   -h, --help                 show this help
@@ -61,6 +63,7 @@ repository=""
 inventory=hosts
 timeout=20m
 replace=0
+restart_now=0
 check=0
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -78,6 +81,7 @@ while [ $# -gt 0 ]; do
 	--inventory) need_value "$1" $#; inventory="$2"; shift 2 ;;
 	--timeout) need_value "$1" $#; timeout="$2"; shift 2 ;;
 	--replace) replace=1; shift ;;
+	--restart-now) restart_now=1; shift ;;
 	--check) check=1; shift ;;
 	--dry-run) DRY_RUN=1; shift ;;
 	-h | --help) usage; exit 0 ;;
@@ -185,11 +189,10 @@ fi
 if ! matches "$timeout" "$TIMEOUT_RE" || ! [[ "$timeout" =~ [1-9] ]]; then
 	die "invalid timeout '$timeout': a positive duration such as 20m, 90s or 1h30m"
 fi
-unique_hosts=""
-for host in $hosts; do
-	case " $unique_hosts " in *" $host "*) ;; *) unique_hosts="${unique_hosts:+$unique_hosts }$host" ;; esac
-done
-hosts="$unique_hosts"
+# Sorted and without duplicates, so that another order of --host is no change.
+# shellcheck disable=SC2086 # the hosts are validated and split on purpose
+hosts="$(printf '%s\n' $hosts | LC_ALL=C sort -u | tr '\n' ' ')"
+hosts="${hosts% }"
 
 env_awk last "$R$config" ||
 	die "environments is not the last key in $config; move it to the end so that this script can add to it"
@@ -234,7 +237,17 @@ for host in $hosts; do
 		as_user "$user" "$home" ssh-keygen -q -t ed25519 -N '' -f "$R$key" -C "$project-runner"
 	fi
 	if grep -qxF "Host $host" "$R$ssh_dir/config" 2>/dev/null; then
-		note "~/.ssh/config of $user has an entry for $host; kept"
+		existing_user="$(awk -v h="Host $host" '
+			$0 == h { inhost = 1; next }
+			/^(Host|Match)[ \t]/ { inhost = 0 }
+			inhost && $1 == "User" { print $2; exit }' "$R$ssh_dir/config")"
+		if [ "$existing_user" = "$ssh_user" ]; then
+			note "~/.ssh/config of $user has an entry for $host; kept"
+		else
+			printf 'WARNING: ~/.ssh/config of %s already has an entry for %s with the user %s, not %s; it was kept.\n' \
+				"$user" "$host" "${existing_user:-(none)}" "$ssh_user" >&2
+			printf '         Edit %s by hand if the playbook must log in as %s.\n' "$ssh_dir/config" "$ssh_user" >&2
+		fi
 		continue
 	fi
 	entry="Host $host
@@ -262,7 +275,16 @@ if [ "$config_changed" = 1 ]; then
 		die "the agent rejects the new configuration; $config was not changed"
 	fi
 	write_file 0640 "root:$user" "$R$config" <"$new_config"
-	run systemctl restart "$unit"
+	restart_hint="restart it to load the new environment: sudo systemctl restart $unit"
+	if ! [ -s "$R$home/token" ] && [ "$DRY_RUN" = 0 ]; then
+		note "The Helios Runner $project is not registered yet ($home/token is missing); not restarted."
+		note "Finish helios-runner-add-project first; it starts the runner with this configuration."
+	elif [ "$restart_now" = 0 ] && [ "$DRY_RUN" = 0 ] && pgrep -u "$user" -f ansible-playbook >/dev/null 2>&1; then
+		note "A deployment is running; restart when it has finished: sudo systemctl restart $unit"
+		note "(or run this script again with --restart-now to interrupt the deployment)"
+	else
+		run systemctl restart "$unit" || die "the restart failed; $restart_hint"
+	fi
 fi
 
 # 3. The public keys, for whoever manages the hosts.

@@ -16,7 +16,7 @@ URL_RE='^(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1|\[::1\]))(:[0-9]
 usage() {
 	cat <<EOF
 Usage: sudo $(basename "$0") --project <project> --helios-url <url> --repository <owner/name>
-                       [--branch <branch>] [--private] [--dry-run]
+                       [--branch <branch>] [--private [--replace-github-token]] [--dry-run]
 
 Sets up the Helios Runner of one project with the values of the project
 admin's handover, once per project (safe to run again):
@@ -24,11 +24,13 @@ admin's handover, once per project (safe to run again):
   - writes $CONFIG_ROOT/<project>/config.yaml, still without environments
     (the runner then rejects every job; add them with helios-runner-add-environment)
   - installs the Ansible collections of requirements.yml of the repository
-  - starts helios-agent@<project> once with the enrollment token, waits for the
-    registration, removes the token from the service and restarts it
+  - starts helios-agent@<project> once with the enrollment token (from a file
+    readable only by root, $CONFIG_ROOT/<project>/enrollment.env), waits for
+    the registration, removes the file and restarts the service
 
 It asks for the one-time enrollment token (enr-...) and, with --private, for a
-GitHub token with read access to the repository only. Input is hidden; without
+GitHub token with read access to the repository only, which is checked against
+the GitHub API before anything is changed. Input is hidden; without
 a terminal they are read from stdin, one per line, in this order. Tokens are
 never accepted as arguments. A runner that is already registered is not
 enrolled again.
@@ -39,6 +41,7 @@ Options:
   --repository <owner/name> the GitHub repository of the playbook
   --branch <branch>         branch of requirements.yml (default: main)
   --private                 the repository is private: ask for a read-only GitHub token
+  --replace-github-token    with --private: ask for a new GitHub token although one is stored
   --dry-run                 print every action without changing anything (asks for no token)
   -h, --help                show this help
 
@@ -53,6 +56,7 @@ helios_url=""
 repository=""
 branch=main
 private=0
+replace_github_token=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--project) need_value "$1" $#; project="$2"; shift 2 ;;
@@ -60,6 +64,7 @@ while [ $# -gt 0 ]; do
 	--repository) need_value "$1" $#; repository="$2"; shift 2 ;;
 	--branch) need_value "$1" $#; branch="$2"; shift 2 ;;
 	--private) private=1; shift ;;
+	--replace-github-token) replace_github_token=1; shift ;;
 	--dry-run) DRY_RUN=1; shift ;;
 	-h | --help) usage; exit 0 ;;
 	*) die "unknown argument '$1' (see --help; tokens are asked for, never passed as arguments)" ;;
@@ -75,6 +80,7 @@ matches "$helios_url" "$URL_RE" ||
 	die "invalid Helios URL '$helios_url': use https://<host>[:port][/path] (http only for localhost)"
 validate_repository "$repository"
 validate_branch "$branch"
+[ "$replace_github_token" = 0 ] || [ "$private" = 1 ] || die "--replace-github-token needs --private"
 
 [ "$DRY_RUN" = 1 ] || require_root
 [ -x "$R$AGENT_BIN" ] || [ "$DRY_RUN" = 1 ] || die "$AGENT_BIN is missing; run helios-runner-setup-vm first"
@@ -89,6 +95,9 @@ token_file="$home/token"
 github_token_file="$config_dir/github-token"
 dropin_dir="/etc/systemd/system/$unit.service.d"
 dropin="$dropin_dir/helios-runner-enrollment.conf"
+# The token is in a file only root can read; a drop-in with Environment= would
+# expose it to every local user (systemctl show -p Environment).
+enrollment_env="$config_dir/enrollment.env"
 
 # A re-run must not silently point an existing runner elsewhere.
 if [ -f "$R$config" ]; then
@@ -135,7 +144,7 @@ if [ "$DRY_RUN" = 0 ]; then
 			die "that does not look like an enrollment token (it starts with enr- and has no spaces or quotes)"
 	fi
 	if [ "$private" = 1 ]; then
-		if [ -s "$R$github_token_file" ]; then
+		if [ -s "$R$github_token_file" ] && [ "$replace_github_token" = 0 ]; then
 			github_token="$(trim "$(cat "$R$github_token_file")")"
 		else
 			github_token="$(read_secret "GitHub token with read access to $repository (input hidden)")"
@@ -145,26 +154,48 @@ if [ "$DRY_RUN" = 0 ]; then
 	fi
 else
 	[ "$registered" = 1 ] || note "[dry-run] ask for the enrollment token (hidden)"
-	[ "$private" = 0 ] || [ -s "$R$github_token_file" ] || note "[dry-run] ask for the GitHub token (hidden)"
+	if [ "$private" = 1 ] && { ! [ -s "$R$github_token_file" ] || [ "$replace_github_token" = 1 ]; }; then
+		note "[dry-run] ask for the GitHub token (hidden)"
+	fi
+	[ "$private" = 0 ] || note "[dry-run] check the GitHub token against https://api.github.com/repos/$repository"
+fi
+
+# A wrong GitHub token must fail now, not at the first deployment, and must not be kept.
+if [ "$DRY_RUN" = 0 ] && [ "$private" = 1 ]; then
+	note "+ check read access of the GitHub token to $repository"
+	api_code="$(printf 'header = "Authorization: token %s"\n' "$github_token" |
+		curl -sS --config - -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$repository")" || true
+	case "$api_code" in
+	200) ;;
+	401 | 403 | 404)
+		if [ -e "$R$github_token_file" ]; then
+			rm -f "$R$github_token_file"
+			note "removed the stored GitHub token $github_token_file"
+		fi
+		die "the GitHub token cannot read $repository (HTTP $api_code); run this script again with a token that has read access to it"
+		;;
+	*) die "checking the GitHub token failed (HTTP ${api_code:-none}); check that api.github.com is reachable, then run this script again" ;;
+	esac
 fi
 
 tmpdir=""
 dropin_written=0
 cleanup() {
 	if [ -n "$tmpdir" ]; then rm -rf "$tmpdir"; fi
-	if [ "$dropin_written" = 1 ] && [ -e "$R$dropin" ]; then
-		rm -f "$R$dropin"
+	if [ "$dropin_written" = 1 ]; then
+		rm -f "$R$enrollment_env" "$R$dropin"
 		rmdir "$R$dropin_dir" 2>/dev/null || true
 		systemctl daemon-reload || true
 	fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 # 1. The user and its home (token, clones, SSH keys, Ansible collections).
 if id -u "$user" >/dev/null 2>&1; then
 	note "user $user exists"
 else
-	run useradd --system --home-dir "$home" --create-home --shell /usr/sbin/nologin "$user"
+	run useradd --system --home-dir "$home" --create-home --user-group --shell /usr/sbin/nologin "$user"
 fi
 run install -d -m 700 "$R$home"
 run chown "$user:$user" "$R$home"
@@ -175,7 +206,7 @@ run chown "root:$user" "$R$config_dir"
 if [ "$(cat "$R$config_dir/repository" 2>/dev/null || true)" != "$repository" ]; then
 	printf '%s\n' "$repository" | write_file 0640 "root:$user" "$R$config_dir/repository"
 fi
-if [ "$private" = 1 ] && ! [ -s "$R$github_token_file" ]; then
+if [ "$private" = 1 ] && { ! [ -s "$R$github_token_file" ] || [ "$replace_github_token" = 1 ]; }; then
 	printf '%s\n' "$github_token" | write_file 0640 "root:$user" "$R$github_token_file" secret
 fi
 
@@ -218,7 +249,7 @@ else
 		as_user "$user" "$home" "$R$VENV/bin/ansible-galaxy" install -r "$requirements"
 		;;
 	404)
-		note "note: no requirements.yml in $repository on $branch$([ "$private" = 1 ] && printf ' (or the GitHub token cannot read it)'); no Ansible collections installed"
+		note "note: no requirements.yml in $repository on $branch; no Ansible collections installed"
 		;;
 	*)
 		die "downloading $requirements_url failed (HTTP ${code:-none}); check the network and run this script again"
@@ -232,10 +263,12 @@ if [ "$registered" = 1 ]; then
 	run systemctl daemon-reload
 	run systemctl enable --now "$unit"
 else
-	run install -d -m 755 "$R$dropin_dir"
 	dropin_written=1
-	printf '[Service]\nEnvironment=HELIOS_ENROLLMENT_TOKEN=%s\n' "$enrollment_token" |
-		write_file 0600 root:root "$R$dropin" secret
+	printf 'HELIOS_ENROLLMENT_TOKEN=%s\n' "$enrollment_token" |
+		write_file 0600 root:root "$R$enrollment_env" secret
+	run install -d -m 755 "$R$dropin_dir"
+	printf '[Service]\nEnvironmentFile=%s\n' "$enrollment_env" |
+		write_file 0644 root:root "$R$dropin"
 	run systemctl daemon-reload
 	run systemctl enable "$unit"
 	started="$(date +%s)"
@@ -263,7 +296,7 @@ else
 	fi
 
 	# The enrollment token must not stay on disk.
-	run rm -f "$R$dropin"
+	run rm -f "$R$enrollment_env" "$R$dropin"
 	if [ "$DRY_RUN" = 0 ]; then rmdir "$R$dropin_dir" 2>/dev/null || true; fi
 	dropin_written=0
 	run systemctl daemon-reload
@@ -271,9 +304,10 @@ else
 	if [ "$DRY_RUN" = 0 ] && [ "$result" != registered ]; then
 		journalctl -u "$unit" --since "@$started" --no-pager -o cat -n 20 >&2 || true
 		if [ "$result" = failed ]; then
-			run systemctl stop "$unit" || true
+			run systemctl disable --now "$unit" || true
 			die "the registration of $unit failed (log above). With HTTP 401 the enrollment token is unknown or used: ask the project admin for a new one and run this script again"
 		fi
+		run systemctl disable --now "$unit" || true
 		die "no registration within ${REGISTRATION_TIMEOUT}s (log above). Check that Helios ($helios_url) is reachable from this VM, then run this script again"
 	fi
 	run systemctl restart "$unit"
