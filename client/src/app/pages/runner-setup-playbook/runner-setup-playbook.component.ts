@@ -46,6 +46,7 @@ export class RunnerSetupPlaybookComponent {
   /** The environment edit page is for admins only. */
   canEditEnvironments = computed(() => this.permissionService.isAdmin());
   vmGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/vm`);
+  heliosGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/helios`);
 
   readonly examplePlaybook = EXAMPLE_PLAYBOOK;
   readonly exampleHosts = EXAMPLE_HOSTS;

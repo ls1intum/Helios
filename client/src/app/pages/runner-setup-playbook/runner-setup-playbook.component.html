@@ -1,8 +1,10 @@
 <app-page-heading [repositoryId]="repositoryId()">
   <div heading>Setup Helios Runner: Playbook</div>
   <div description>
-    For environments with the Deployment Method Helios Runner, Helios sends each deployment to a Helios Runner, which runs an Ansible playbook from a GitHub repository. Write the
-    playbook as described below, then set where it is: as project default for all environments, or
+    Step ① of the setup, for the maintainer. Next, the project admin creates the Helios Runner in the
+    <a [routerLink]="heliosGuideLink()" class="underline underline-offset-2">Helios guide</a> (②). For environments with the Deployment Method Helios Runner, Helios sends each
+    deployment to a Helios Runner, which runs an Ansible playbook from a GitHub repository. Write the playbook as described below, then set where it is: as project default for all
+    environments, or
     @if (canEditEnvironments()) {
       per environment on its edit page.
     } @else {

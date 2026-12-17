@@ -8,28 +8,26 @@
 
   <div class="flex flex-col gap-4 text-sm">
     <p>
-      The Helios Runner is an agent on a VM in your network. It asks Helios for deployments and runs an Ansible playbook from a GitHub repository against your servers. Setting it
-      up has two parts:
+      The Helios Runner is an agent on a VM in your network. It asks Helios for deployments and runs an Ansible playbook from a GitHub repository against your servers. Three people
+      set it up, in this order: ① → ② → ③, then back to ② to finish.
     </p>
 
-    <div class="flex flex-col gap-3">
-      <div class="flex items-start gap-3 rounded-lg p-4 ring-1 ring-surface-200 dark:ring-surface-700">
-        <i-tabler name="server-2" class="!size-6 shrink-0 text-primary" />
-        <div class="flex flex-col gap-2 grow">
-          <span class="font-semibold">Set up the VM</span>
-          <span class="text-muted-color">Install the Helios Runner on a VM, give it SSH access to your servers and register it with Helios. For whoever operates the VM.</span>
-          <p-button label="Open the VM guide" severity="secondary" size="small" (onClick)="open('vm')" data-testid="runner-setup-vm" />
-        </div>
-      </div>
-
-      <div class="flex items-start gap-3 rounded-lg p-4 ring-1 ring-surface-200 dark:ring-surface-700">
-        <i-tabler name="file-code" class="!size-6 shrink-0 text-primary" />
-        <div class="flex flex-col gap-2 grow">
-          <span class="font-semibold">Write the playbook</span>
-          <span class="text-muted-color">Write the Ansible playbook that deploys your project and tell Helios where it is, for all environments or per environment.</span>
-          <p-button label="Open the playbook guide" severity="secondary" size="small" (onClick)="open('playbook')" data-testid="runner-setup-playbook" />
-        </div>
-      </div>
-    </div>
+    <ol class="flex flex-col gap-3 list-none p-0">
+      @for (step of steps; track step.guide) {
+        <li class="flex items-start gap-3 rounded-lg p-4 ring-1 ring-surface-200 dark:ring-surface-700" [attr.data-testid]="'runner-setup-step-' + step.guide">
+          <span class="flex items-center justify-center size-7 shrink-0 rounded-full bg-primary text-primary-contrast font-semibold">{{ step.number }}</span>
+          <div class="flex flex-col gap-2 grow">
+            <span class="font-semibold flex items-center gap-2">
+              <i-tabler [name]="step.icon" class="!size-5 shrink-0 text-primary" />
+              {{ step.title }}
+            </span>
+            <span class="text-muted-color"
+              ><strong>{{ step.who }}.</strong> {{ step.description }}</span
+            >
+            <p-button [label]="step.button" severity="secondary" size="small" (onClick)="open(step.guide)" [attr.data-testid]="'runner-setup-' + step.guide" />
+          </div>
+        </li>
+      }
+    </ol>
   </div>
 </p-dialog>
