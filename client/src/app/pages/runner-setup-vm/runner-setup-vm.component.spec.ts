@@ -53,4 +53,14 @@ describe('RunnerSetupVmComponent', () => {
     expect(project.textContent).toContain('sudo systemctl enable --now helios-agent@<project>');
     expect(project.textContent).toContain('sudo rm -r /etc/systemd/system/helios-agent@<project>.service.d');
   });
+
+  it('should say who does each step and where', () => {
+    const roles: HTMLElement = fixture.nativeElement.querySelector('[data-testid="roles"]');
+    expect(roles.textContent).toContain('VM operator');
+    expect(roles.textContent).toContain('Project admin');
+    const stepRoles: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('[data-testid="step-roles"]'));
+    expect(stepRoles).toHaveLength(16);
+    expect(stepRoles[11].textContent).toContain('In Helios: project admin');
+    expect(stepRoles[0].textContent).toContain('On the VM: VM operator');
+  });
 });

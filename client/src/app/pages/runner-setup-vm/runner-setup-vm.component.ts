@@ -3,6 +3,7 @@ import { RouterLink } from '@angular/router';
 import { CopyBlockComponent } from '@app/components/copy-block/copy-block.component';
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
 import { DividerModule } from 'primeng/divider';
+import { TagModule } from 'primeng/tag';
 
 /** The system user of the project's Helios Runner. */
 const AGENT_USER = 'helios-agent-<project>';
@@ -24,7 +25,7 @@ const AS_AGENT = `sudo -u ${AGENT_USER} env HOME=${AGENT_HOME}`;
  */
 @Component({
   selector: 'app-runner-setup-vm',
-  imports: [PageHeadingComponent, CopyBlockComponent, DividerModule, RouterLink],
+  imports: [PageHeadingComponent, CopyBlockComponent, DividerModule, RouterLink, TagModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './runner-setup-vm.component.html',
 })
