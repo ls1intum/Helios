@@ -60,7 +60,7 @@ Docker Compose Configuration
          - helios-network
 
      keycloak:
-       image: quay.io/keycloak/keycloak:26.1.3
+       image: quay.io/keycloak/keycloak:26.8.3
        container_name: keycloak
        environment:
          KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN}
