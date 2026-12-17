@@ -67,11 +67,13 @@ export class RunnerSetupVmComponent {
     tokenEdit: `sudoedit ${CONFIG_DIR}/github-token`,
     configFile: `sudo install -m 640 -o root -g ${AGENT_USER} /dev/null ${CONFIG_DIR}/config.yaml`,
     configEdit: `sudoedit ${CONFIG_DIR}/config.yaml`,
+    enrollmentFile: `sudo install -m 600 -o root -g root /dev/null ${CONFIG_DIR}/enrollment.env`,
+    enrollmentEdit: `sudoedit ${CONFIG_DIR}/enrollment.env`,
     dropIn: `sudo systemctl edit ${UNIT}`,
     start: `sudo systemctl daemon-reload && sudo systemctl enable --now ${UNIT}`,
     registrationLog: `sudo journalctl -u ${UNIT} -n 50 --no-pager`,
     removeToken: `sudo rm ${AGENT_HOME}/token`,
-    removeDropIn: `sudo rm -r /etc/systemd/system/${UNIT}.service.d && sudo systemctl daemon-reload && sudo systemctl restart ${UNIT}`,
+    removeDropIn: `sudo rm -r /etc/systemd/system/${UNIT}.service.d ${CONFIG_DIR}/enrollment.env && sudo systemctl daemon-reload && sudo systemctl restart ${UNIT}`,
     follow: `sudo journalctl -u ${UNIT} -f`,
     restart: `sudo systemctl restart ${UNIT}`,
   };
@@ -109,8 +111,12 @@ environments:
     timeout: 30m
 `;
 
+  /** The enrollment token lives in a root-only file: `Environment=` in a drop-in is readable by every local user (`systemctl show`). */
+  readonly enrollmentFileContent = `HELIOS_ENROLLMENT_TOKEN=<enrollment-token>
+`;
+
   readonly dropInContent = `[Service]
-Environment=HELIOS_ENROLLMENT_TOKEN=<enrollment-token>
+EnvironmentFile=${CONFIG_DIR}/enrollment.env
 `;
 
   /** agent/packaging/helios-agent@.service with the Ansible venv on the PATH; `%i` is the project. */

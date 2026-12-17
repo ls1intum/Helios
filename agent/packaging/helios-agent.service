@@ -11,11 +11,14 @@ Type=simple
 User=helios-agent
 Group=helios-agent
 ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/config.yaml
-# For the first start only, provide the enrollment token with a drop-in
-# (systemctl edit helios-agent):
+# For the first start only, provide the enrollment token in a file only root can
+# read, /etc/helios-agent/enrollment.env (mode 0600, root:root):
+#   HELIOS_ENROLLMENT_TOKEN=enr-...
+# and reference it with a drop-in (systemctl edit helios-agent):
 #   [Service]
-#   Environment=HELIOS_ENROLLMENT_TOKEN=enr-...
-# Remove the drop-in after the registration.
+#   EnvironmentFile=/etc/helios-agent/enrollment.env
+# Not Environment=: every local user can read that with systemctl show.
+# Remove the drop-in and the file after the registration.
 
 # If ansible-playbook is installed in a Python venv, put it on the agent's PATH (uncomment and adapt):
 #Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin

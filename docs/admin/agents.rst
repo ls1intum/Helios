@@ -212,7 +212,7 @@ Other administration calls:
       with ``409``.
    4. Re-enroll on the host: the VM operator receives the new enrollment token, removes the old
       token file (``sudo rm /var/lib/helios-agent-<project>/token``) and repeats the first start
-      (drop-in with ``HELIOS_ENROLLMENT_TOKEN``, restart, remove the drop-in).
+      (enrollment file and drop-in, restart, remove both).
 
    Re-enabling a disabled agent does not make its old token valid again.
 
@@ -539,15 +539,23 @@ deployment method) are in the Helios guide (step 2) for the project admin.
    private playbook repository, add ``/etc/helios-agent/<project>/github-token`` (mode ``0640``,
    ``root:helios-agent-<project>``).
 #. For the **first start only**, provide the enrollment token from the project admin (who created
-   the agent in Helios with the project's environments, named ``<project>-runner``) to the service, for example with a
-   drop-in file (``systemctl edit helios-agent@<project>``)::
+   the agent in Helios with the project's environments, named ``<project>-runner``) to the service
+   in a file only root can read, ``/etc/helios-agent/<project>/enrollment.env`` (mode ``0600``,
+   ``root:root``)::
+
+      HELIOS_ENROLLMENT_TOKEN=enr-<token from the create call>
+
+   and reference it with a drop-in (``systemctl edit helios-agent@<project>``)::
 
       [Service]
-      Environment=HELIOS_ENROLLMENT_TOKEN=enr-<token from the create call>
+      EnvironmentFile=/etc/helios-agent/<project>/enrollment.env
 
+   Do not put the token into the drop-in with ``Environment=``: every local user can read it with
+   ``systemctl show -p Environment``.
 #. Run ``systemctl daemon-reload && systemctl enable --now helios-agent@<project>``, check
-   ``journalctl -u helios-agent@<project>`` for the registration, then **remove the drop-in**
-   (``rm -r /etc/systemd/system/helios-agent@<project>.service.d``), run ``systemctl daemon-reload``
+   ``journalctl -u helios-agent@<project>`` for the registration, then **remove the drop-in and the
+   file** (``rm -r /etc/systemd/system/helios-agent@<project>.service.d
+   /etc/helios-agent/<project>/enrollment.env``), run ``systemctl daemon-reload``
    and restart. The token file now holds the agent's own token.
 #. Tell the project admin that the agent is running. They verify in Helios (``GET /api/agents``)
    that it is ``online`` and then switch the environments to Helios Runner.

@@ -199,23 +199,33 @@
     <li class="flex flex-col gap-2">
       <h3 class="text-lg font-semibold">12. Start the Helios Runner for the first time</h3>
       <p>
-        This step requires the enrollment token from the project admin's handover. It is single-use. Provide it for the first start with a drop-in; add these lines in the editor
-        that opens:
+        This step requires the enrollment token from the project admin's handover. It is single-use. Put it into a file that only root can read; add this line in the editor that
+        opens:
+      </p>
+      <app-copy-block [text]="commands.enrollmentFile" />
+      <app-copy-block [text]="commands.enrollmentEdit" />
+      <app-copy-block [text]="enrollmentFileContent" />
+      <p data-testid="enrollment-drop-in">
+        Point the service to the file with a drop-in; add these lines in the editor that opens. Do not put the token itself into the drop-in (<code>Environment=</code>): every user
+        on the VM can read that with <code>systemctl show</code>.
       </p>
       <app-copy-block [text]="commands.dropIn" />
       <app-copy-block [text]="dropInContent" />
       <app-copy-block [text]="commands.start" />
       <p>
         On start the Helios Runner reads <code>HELIOS_ENROLLMENT_TOKEN</code> once, registers with Helios, stores its access token in
-        <code>/var/lib/helios-agent-&lt;project&gt;/token</code> and removes the variable from its environment. When the log shows the registration, remove the drop-in and restart:
+        <code>/var/lib/helios-agent-&lt;project&gt;/token</code> and removes the variable from its environment. When the log shows the registration, remove the drop-in and the
+        file, and restart:
       </p>
       <app-copy-block [text]="commands.registrationLog" />
       <app-copy-block [text]="commands.removeDropIn" />
       <p data-testid="re-enroll">
-        If the project admin replaced the Helios Runner, they send you a new enrollment token. Remove the old token file, add the drop-in with the new token, restart, and remove
-        the drop-in once the log shows the registration:
+        If the project admin replaced the Helios Runner, they send you a new enrollment token. Remove the old token file, write the new token into the file and add the drop-in as
+        above, restart, and remove both once the log shows the registration:
       </p>
       <app-copy-block [text]="commands.removeToken" />
+      <app-copy-block [text]="commands.enrollmentFile" />
+      <app-copy-block [text]="commands.enrollmentEdit" />
       <app-copy-block [text]="commands.dropIn" />
       <app-copy-block [text]="commands.restart" />
       <app-copy-block [text]="commands.registrationLog" />

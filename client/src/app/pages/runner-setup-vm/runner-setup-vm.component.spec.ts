@@ -76,12 +76,21 @@ describe('RunnerSetupVmComponent', () => {
     const steps: HTMLElement[] = Array.from(project.querySelectorAll(':scope > li'));
     const firstStart = steps.find(step => step.textContent?.includes('Start the Helios Runner for the first time'));
     expect(firstStart?.textContent).toContain('enrollment token from the project admin');
+    // The token goes into a root-only file; Environment= in a drop-in is readable by every local user.
+    expect(firstStart?.textContent).toContain('sudo install -m 600 -o root -g root /dev/null /etc/helios-agent/<project>/enrollment.env');
+    expect(firstStart?.textContent).toContain('HELIOS_ENROLLMENT_TOKEN=<enrollment-token>');
+    expect(firstStart?.textContent).toContain('EnvironmentFile=/etc/helios-agent/<project>/enrollment.env');
+    expect(firstStart?.textContent).not.toContain('Environment=HELIOS_ENROLLMENT_TOKEN');
+    expect(firstStart?.textContent).toContain(
+      'sudo rm -r /etc/systemd/system/helios-agent@<project>.service.d /etc/helios-agent/<project>/enrollment.env && sudo systemctl daemon-reload'
+    );
     expect(steps[steps.length - 1].textContent).toContain('14. Tell the project admin');
   });
 
   it('should explain how to enroll a replaced Helios Runner again', () => {
     const reEnroll: HTMLElement = fixture.nativeElement.querySelector('[data-testid="re-enroll"]');
     expect(reEnroll.textContent).toContain('new enrollment token');
+    expect(reEnroll.textContent).toContain('write the new token into the file');
     expect(fixture.nativeElement.textContent).toContain('sudo rm /var/lib/helios-agent-<project>/token');
   });
 });
