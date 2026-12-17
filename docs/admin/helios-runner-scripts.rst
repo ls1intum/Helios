@@ -36,7 +36,7 @@ Once per VM: ``helios-runner-setup-vm``
    cd helios-runner
    sudo ./helios-runner-setup-vm --binary ./helios-agent
 
-It installs ``git``, ``python3-venv`` and ``openssh-client``, Ansible in ``/opt/helios-agent/venv``,
+It installs ``git``, ``python3-venv``, ``openssh-client`` and ``curl``, Ansible in ``/opt/helios-agent/venv``,
 the binary as ``/usr/local/bin/helios-agent``, the template ``helios-agent@.service`` (with the venv
 on ``PATH``), creates ``/etc/helios-agent`` and installs the scripts into ``/usr/local/sbin``. It
 ends with the version of the agent. Run it again with a new binary to upgrade; it tells you to

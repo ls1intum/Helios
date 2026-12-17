@@ -40,7 +40,7 @@ export class RunnerSetupVmComponent {
 
   /** Done once per VM, shared by all Helios Runners on it. */
   readonly vmCommands = {
-    packages: 'sudo apt-get update && sudo apt-get install -y git python3-venv openssh-client',
+    packages: 'sudo apt-get update && sudo apt-get install -y git python3-venv openssh-client curl',
     venv: 'sudo python3 -m venv /opt/helios-agent/venv',
     ansible: 'sudo /opt/helios-agent/venv/bin/pip install ansible',
     build: 'CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/helios-agent-linux-amd64 ./cmd/helios-agent',

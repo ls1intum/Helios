@@ -292,7 +292,7 @@ func TestSetupVM_dryRunChangesNothing(t *testing.T) {
 		t.Errorf("dry run ran system commands:\n%s", log)
 	}
 	assertContains(t, "output", out,
-		"[dry-run] env DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv openssh-client",
+		"[dry-run] env DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv openssh-client curl",
 		"[dry-run] python3 -m venv", "/usr/local/bin/helios-agent",
 		"| Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin",
 		"helios-runner-add-environment", "Dry run: nothing was changed.")
@@ -303,7 +303,7 @@ func TestSetupVM_installsAndIsIdempotent(t *testing.T) {
 	e := newEnv(t)
 	out := e.mustRun("", "helios-runner-setup-vm", "--binary", agentBin)
 	assertContains(t, "output", out, "The VM is ready: helios-agent dev")
-	assertContains(t, "stub log", e.stubLog(), "apt-get install -y git python3-venv openssh-client",
+	assertContains(t, "stub log", e.stubLog(), "apt-get install -y git python3-venv openssh-client curl",
 		"python3 -m venv "+e.root+"/opt/helios-agent/venv", "pip install ansible", "systemctl daemon-reload",
 		"chown root:root "+e.root+"/etc/helios-agent")
 
@@ -779,6 +779,11 @@ func TestAddEnvironment_restartWaitsForDeploymentAndRegistration(t *testing.T) {
 	if len(e.loadConfig("artemis").Environments) != 1 {
 		t.Error("the validated config was not installed")
 	}
+	// The suggested retry: identical arguments plus --restart-now, so the config is unchanged.
+	e.resetLog()
+	out = e.mustRun("", "helios-runner-add-environment", addEnvArgs("--restart-now")...)
+	assertContains(t, "stub log", e.stubLog(), "systemctl restart helios-agent@artemis")
+	assertContains(t, "output", out, "unchanged")
 	e.resetLog()
 	e.mustRun("", "helios-runner-add-environment", addEnvArgs("--timeout", "30m", "--replace", "--restart-now")...)
 	assertContains(t, "stub log", e.stubLog(), "systemctl restart helios-agent@artemis")

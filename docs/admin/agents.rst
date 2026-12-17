@@ -516,7 +516,7 @@ deployment method) are in the Helios guide (step 2) for the project admin.
 
 **Once per host:**
 
-#. Install ``git``, ``python3-venv`` and ``openssh-client``, and Ansible in the shared venv (see
+#. Install ``git``, ``python3-venv``, ``openssh-client`` and ``curl``, and Ansible in the shared venv (see
    :ref:`agents-ansible`).
 #. Install the binary to ``/usr/local/bin/helios-agent``.
 #. Install the template unit ``agent/packaging/helios-agent@.service`` to ``/etc/systemd/system/``. If

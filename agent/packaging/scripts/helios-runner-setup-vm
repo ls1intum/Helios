@@ -13,7 +13,7 @@ Usage: sudo $(basename "$0") [--binary <path>] [--unit <path>] [--dry-run]
 
 Prepares this VM for Helios Runners (once per VM; safe to run again, for
 example to upgrade the binary):
-  - installs the packages git, python3-venv and openssh-client
+  - installs the packages git, python3-venv, openssh-client and curl
   - creates the Python venv $VENV with Ansible
   - installs the binary as $AGENT_BIN
   - installs the systemd template $UNIT_FILE (with the venv on PATH)
@@ -66,7 +66,7 @@ note "Installing $version"
 
 # 1. Packages.
 run apt-get update
-run env DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv openssh-client
+run env DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv openssh-client curl
 
 # 2. Ansible in the shared venv.
 if [ -x "$R$VENV/bin/python" ] || [ -x "$R$VENV/bin/python3" ]; then

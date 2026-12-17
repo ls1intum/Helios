@@ -43,6 +43,7 @@ Options:
   --timeout <duration>       maximum deployment time, e.g. 20m or 1h30m (default: 20m)
   --replace                  replace an existing environment of the same name
   --restart-now              restart even while a deployment of the project is running
+                             (also with unchanged values: the retry of a postponed restart)
   --check                    test SSH to the hosts and the service instead
   --dry-run                  print every action without changing anything
   -h, --help                 show this help
@@ -217,7 +218,7 @@ trap 'rm -rf "$tmpdir"' EXIT
 config_changed=1
 if old_block="$(env_awk block "$R$config")"; then
 	if [ "$old_block" = "$new_block" ]; then
-		note "environment '$environment' is already configured with these values"
+		note "environment '$environment' is unchanged (already configured with these values)"
 		config_changed=0
 	elif [ "$replace" = 0 ]; then
 		die "environment '$environment' is already in $config with other values; pass --replace to replace it"
@@ -275,6 +276,11 @@ if [ "$config_changed" = 1 ]; then
 		die "the agent rejects the new configuration; $config was not changed"
 	fi
 	write_file 0640 "root:$user" "$R$config" <"$new_config"
+fi
+
+# The restart loads the configuration. --restart-now also applies to an unchanged
+# configuration: that is the retry suggested when a running deployment postponed it.
+if [ "$config_changed" = 1 ] || [ "$restart_now" = 1 ]; then
 	restart_hint="restart it to load the new environment: sudo systemctl restart $unit"
 	if ! [ -s "$R$home/token" ] && [ "$DRY_RUN" = 0 ]; then
 		note "The Helios Runner $project is not registered yet ($home/token is missing); not restarted."
