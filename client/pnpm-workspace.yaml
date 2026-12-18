@@ -53,4 +53,4 @@ overrides:
   'vite@8': 8.4.0
   # GHSA-g3hv-75wg-m249 (ReDoS via globparts); only patched in 11.x.
   'minimatch@3': 11.0.9
-  'minimatch@10': 11.0.9
+  'minimatch@10': 11.0.10
