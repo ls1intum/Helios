@@ -18,6 +18,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 @Log4j2
 @RestControllerAdvice
@@ -148,6 +149,26 @@ public class GlobalExceptionHandler {
     }
 
     return new ResponseEntity<>(error, status);
+  }
+
+  // -- 404 NOT FOUND : unknown route ---------------------
+  // A request that matches no controller falls through to the static resource handler, which throws
+  // NoResourceFoundException. Without this handler the generic Exception handler below would turn
+  // every unknown path into a 500 and log it as an error with a stack trace.
+  @ExceptionHandler(NoResourceFoundException.class)
+  public ResponseEntity<ApiError> handleNoResourceFound(
+      NoResourceFoundException ex, HttpServletRequest request) {
+
+    ApiError error = new ApiError();
+    error.setStatus(HttpStatus.NOT_FOUND.value());
+    error.setError(HttpStatus.NOT_FOUND.getReasonPhrase());
+    error.setMessage("Not found");
+    error.setPath(request.getRequestURI());
+    error.setTimestamp(Instant.now());
+
+    log.debug("No resource for {}", request.getRequestURI());
+
+    return new ResponseEntity<>(error, HttpStatus.NOT_FOUND);
   }
 
   // -- 500 INTERNAL SERVER ERROR (FALLBACK) -------------
