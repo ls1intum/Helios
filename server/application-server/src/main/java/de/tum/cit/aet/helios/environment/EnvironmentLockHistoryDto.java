@@ -25,6 +25,7 @@ public record EnvironmentLockHistoryDto(
         UserInfoDto.fromUser(environmentLockHistory.getUnlockedBy()),
         environmentLockHistory.getLockedAt(),
         environmentLockHistory.getUnlockedAt(),
+        // Playbook fields stay null: this view does not need them.
         EnvironmentDto.fromEnvironment(
             environment,
             environmentService.findLatestDeployment(environment),

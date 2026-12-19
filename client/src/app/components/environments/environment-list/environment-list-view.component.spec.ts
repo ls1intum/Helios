@@ -3,10 +3,12 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { EnvironmentDto } from '@app/core/modules/openapi';
+import { client } from '@app/core/modules/openapi/client.gen';
 import { getAllEnabledEnvironmentsQueryKey, getAllEnvironmentsQueryKey, getEnvironmentReviewersQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { DateService } from '@app/core/services/date.service';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
+import { RepositoryService } from '@app/core/services/repository.service';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { EnvironmentListViewComponent } from './environment-list-view.component';
@@ -174,5 +176,129 @@ describe('EnvironmentListViewComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(host().textContent).toContain('Sync Environments');
+  });
+
+  describe('Setup Helios Runner', () => {
+    const setupButton = () => Array.from(host().querySelectorAll('button')).find(element => element.textContent?.includes('Setup Helios Runner'));
+
+    beforeEach(async () => {
+      TestBed.inject(RepositoryService).currentRepositoryId.set(3);
+      fixture.componentRef.setInput('hideLinkToList', true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+    });
+
+    it('is hidden for users below maintainer', () => {
+      expect(setupButton()).toBeUndefined();
+    });
+
+    it('is shown to maintainers next to Sync Environments and opens the choice dialog', async () => {
+      admin.set(true);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      const button = setupButton();
+      expect(button).toBeTruthy();
+      expect(document.querySelector('[data-testid="runner-setup-vm"]')).toBeNull();
+
+      button?.click();
+      await fixture.whenStable();
+
+      expect(document.querySelector('[data-testid="runner-setup-vm"]')).toBeTruthy();
+      expect(document.querySelector('[data-testid="runner-setup-playbook"]')).toBeTruthy();
+    });
+  });
+
+  describe('cancelDeployment', () => {
+    const agentEnvironment = (overrides: Partial<EnvironmentDto> = {}) =>
+      environment(5, 'agent-env', {
+        deploymentMethod: 'AGENT',
+        latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS' },
+        ...overrides,
+      });
+
+    function confirmAndCapture(env: EnvironmentDto) {
+      const component = fixture.componentInstance;
+      const mutate = vi.spyOn(component.cancelDeploymentMutation, 'mutate').mockImplementation(() => undefined);
+      vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockImplementation(options => {
+        options.accept?.();
+        return TestBed.inject(ConfirmationService);
+      });
+      component.cancelDeployment(env);
+      return mutate;
+    }
+
+    it('sends heliosDeploymentId for agent deployments', () => {
+      const mutate = confirmAndCapture(agentEnvironment());
+      expect(mutate).toHaveBeenCalledWith({ body: { heliosDeploymentId: 42 } });
+    });
+
+    it('keeps sending the workflow run id for GitHub deployments', () => {
+      const mutate = confirmAndCapture(
+        environment(6, 'gh-env', {
+          latestDeployment: { id: 1, type: 'HELIOS', state: 'IN_PROGRESS', workflowRunHtmlUrl: 'https://github.com/org/repo/actions/runs/777' },
+        })
+      );
+      expect(mutate).toHaveBeenCalledWith({ body: { workflowRunId: 777 } });
+    });
+
+    describe('pending state', () => {
+      let resolveCancel: (response: Response) => void;
+      let fetchMock: ReturnType<typeof vi.fn>;
+      const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+      beforeEach(() => {
+        fetchMock = vi.fn(async (request: Request) => {
+          if (request.url.endsWith('/api/deployments/cancel')) {
+            return new Promise<Response>(resolve => (resolveCancel = resolve));
+          }
+          // The refetch after a successful cancel: the server now reports the requested cancellation.
+          return json([agentEnvironment({ latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS', cancelRequested: true } })]);
+        });
+        client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
+        vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockImplementation(options => {
+          options.accept?.();
+          return TestBed.inject(ConfirmationService);
+        });
+      });
+
+      afterEach(() => client.setConfig({ fetch: undefined as unknown as typeof fetch }));
+
+      async function settle() {
+        await vi.waitFor(() => expect(fixture.componentInstance.cancelDeploymentMutation.isPending()).toBe(false));
+        await fixture.whenStable();
+      }
+
+      it('marks the deployment as cancelling while the request is pending', async () => {
+        const component = fixture.componentInstance;
+        component.cancelDeployment(agentEnvironment());
+
+        expect(component.isCancelPending(agentEnvironment())).toBe(true);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      });
+
+      it('clears the pending state when the request fails', async () => {
+        const component = fixture.componentInstance;
+        component.cancelDeployment(agentEnvironment());
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+        resolveCancel(json({ message: 'boom' }, 500));
+        await settle();
+
+        expect(component.isCancelPending(agentEnvironment())).toBe(false);
+      });
+
+      it('requests the cancellation, refetches the environments and reports it', async () => {
+        const component = fixture.componentInstance;
+        const add = vi.spyOn(TestBed.inject(MessageService), 'add');
+        component.cancelDeployment(agentEnvironment());
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+
+        resolveCancel(json('Deployment cancellation requested successfully'));
+        await vi.waitFor(() => expect(component.isCancelPending(agentEnvironment())).toBe(false));
+
+        expect(add).toHaveBeenCalledWith({ severity: 'success', summary: 'Cancellation requested', detail: 'The Helios Runner stops the deployment within a few seconds.' });
+        expect(component.environmentQuery.data()?.[0].latestDeployment?.cancelRequested).toBe(true);
+      });
+    });
   });
 });

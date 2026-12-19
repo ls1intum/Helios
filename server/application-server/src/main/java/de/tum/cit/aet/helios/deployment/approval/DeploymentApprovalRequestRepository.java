@@ -79,6 +79,22 @@ public interface DeploymentApprovalRequestRepository
       @Param("notBefore") OffsetDateTime notBefore);
 
   /**
+   * Attaches requests stored only by login to the reviewer's user row. Agent deployments record a
+   * request for a required reviewer who has not signed in to Helios yet without a user; once they
+   * have one, this makes those requests part of their pending-approvals list.
+   *
+   * @return the number of requests attached
+   */
+  @Modifying
+  @Query(
+      value =
+          "update deployment_approval_request set reviewer_id = :reviewerId "
+              + "where reviewer_id is null and lower(reviewer_login) = lower(:login)",
+      nativeQuery = true)
+  int attachUnassignedToReviewer(
+      @Param("reviewerId") Long reviewerId, @Param("login") String login);
+
+  /**
    * Flips every still-open request created before {@code cutoff} to {@code EXPIRED}. Such a
    * deployment has outlived GitHub's approval window and can no longer be decided, so the row is
    * archived instead of staying in the reviewer's list forever.

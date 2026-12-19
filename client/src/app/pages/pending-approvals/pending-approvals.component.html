@@ -4,6 +4,16 @@
   </p>
 </app-page-heading>
 
+@if (tumLinkRequired()) {
+  <div class="flex flex-wrap items-center gap-3 mb-4 p-3 rounded-border border border-surface text-sm">
+    <span class="flex-1 min-w-0">Approving or declining deployments to agent environments requires a linked TUM account.</span>
+    <p-button severity="secondary" size="small" (click)="onLinkTum()">
+      <i-tabler name="link" class="w-4 h-4 mr-1.5 shrink-0" />
+      <span>Link TUM account</span>
+    </p-button>
+  </div>
+}
+
 <p-toast />
 <p-confirmdialog />
 

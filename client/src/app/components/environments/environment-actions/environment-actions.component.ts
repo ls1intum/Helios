@@ -9,9 +9,11 @@ import { TagModule } from 'primeng/tag';
 import { RouterLink } from '@angular/router';
 import { KeycloakService } from '@app/core/services/keycloak/keycloak.service';
 import { PermissionService } from '@app/core/services/permission.service';
+import { TumIdentityService } from '@app/core/services/tum-identity.service';
+import { isAgentCancellable, isAgentDeployment } from '../agent-deployment';
 import { EnvironmentReviewersComponent } from '../environment-reviewers/environment-reviewers.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconCheck, IconCloudUpload, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
+import { IconCheck, IconCloudUpload, IconLink, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
 
 type DeploymentState = NonNullable<EnvironmentDeployment['state']>;
 
@@ -24,6 +26,7 @@ const STALE_DEPLOYMENT_UNLOCK_TIMEOUT_MS = 20 * 60 * 1000;
   providers: [
     provideTablerIcons({
       IconCloudUpload,
+      IconLink,
       IconLock,
       IconLockOpen,
       IconLockPlus,
@@ -41,6 +44,8 @@ export class EnvironmentActionsComponent {
   readonly deployable = input<boolean>(false);
   readonly canViewAllEnvironments = input<boolean>(false);
   readonly timeUntilReservationExpires = input<number | undefined>(undefined);
+  /** A cancellation of the latest deployment was sent and has not been answered yet. */
+  readonly cancelPending = input<boolean>(false);
 
   // Convert outputs to signal outputs
   readonly deploy = output<Event>();
@@ -52,6 +57,7 @@ export class EnvironmentActionsComponent {
   // Inject required services
   private keycloakService = inject(KeycloakService);
   private permissionService = inject(PermissionService);
+  private tumIdentityService = inject(TumIdentityService);
 
   // Convert methods to computed signals where appropriate
   readonly isLoggedIn = computed(() => this.keycloakService.isLoggedIn());
@@ -65,6 +71,26 @@ export class EnvironmentActionsComponent {
   });
 
   readonly canUserDeploy = computed(() => !!(this.isLoggedIn() && (!this.environment().locked || this.isCurrentUserLocked()) && this.hasDeployPermissions()));
+
+  // Agent environments require a linked TUM identity (enforced by the Helios server as well).
+  readonly tumLinkRequired = computed(() => this.environment().deploymentMethod === 'AGENT' && this.tumIdentityService.linkRequired());
+
+  // Helios Runner environments need a playbook location (environment override or project default).
+  readonly playbookMissing = computed(() => this.environment().deploymentMethod === 'AGENT' && !this.environment().effectivePlaybook);
+
+  // The playbook guide is for maintainers only.
+  readonly playbookGuideLink = computed(() => {
+    if (!this.permissionService.isAtLeastMaintainer()) {
+      return null;
+    }
+    const repositoryId = this.environment().repository?.id;
+    return repositoryId === undefined ? null : `/repo/${repositoryId}/environment/runner-setup/playbook`;
+  });
+
+  // Cancelling a running deployment does not need a playbook location.
+  private readonly canActOnDeployments = computed(() => this.canUserDeploy() && !this.tumLinkRequired());
+
+  readonly canDeploy = computed(() => this.canActOnDeployments() && !this.playbookMissing());
 
   readonly canUnlockShow = computed(
     () => !!(this.isLoggedIn() && (this.environment().lockReservationWillExpireAt !== null || this.isCurrentUserLocked() || this.hasUnlockPermissions()))
@@ -93,6 +119,12 @@ export class EnvironmentActionsComponent {
   readonly getDeployTooltip = computed(() => {
     if (!this.canUserDeploy()) {
       return 'You do not have permission to deploy to this environment.';
+    }
+    if (this.tumLinkRequired()) {
+      return 'Link your TUM account to deploy to this environment.';
+    }
+    if (this.playbookMissing()) {
+      return 'No Ansible playbook is configured for this Helios Runner environment.';
     }
     return this.environment().locked ? 'This will deploy to the server.' : 'This will lock the environment then deploy.';
   });
@@ -155,8 +187,18 @@ export class EnvironmentActionsComponent {
     return this.isUnlockBlockingDeployment(this.environment().latestDeployment) && !this.canUnlockStaleDeployment();
   });
 
+  /** A Helios Runner deployment whose cancellation is being sent or was already requested. */
+  readonly isCancelling = computed(() => isAgentDeployment(this.environment()) && (this.cancelPending() || !!this.environment().latestDeployment?.cancelRequested));
+
   readonly canCancelDeployment = computed(() => {
-    return !!(this.isDeploymentInProgress() && this.canUserDeploy() && this.environment().latestDeployment?.workflowRunHtmlUrl);
+    if (!this.isDeploymentInProgress() || !this.canActOnDeployments() || this.isCancelling()) {
+      return false;
+    }
+    // Helios Runner deployments have no GitHub workflow run; they are cancelled by Helios deployment id.
+    if (isAgentDeployment(this.environment())) {
+      return isAgentCancellable(this.environment().latestDeployment);
+    }
+    return !!this.environment().latestDeployment?.workflowRunHtmlUrl;
   });
 
   openExternalLink(event: MouseEvent, link?: string): void {
@@ -177,6 +219,11 @@ export class EnvironmentActionsComponent {
     this.deploy.emit(event);
   }
 
+  onLinkTum(event: Event) {
+    event.stopPropagation();
+    this.tumIdentityService.link();
+  }
+
   onUnlock(event: Event) {
     this.unlock.emit(event);
   }
@@ -194,6 +241,9 @@ export class EnvironmentActionsComponent {
   }
 
   getCancelDeploymentToolTip() {
+    if (this.isCancelling()) {
+      return 'Cancellation requested; the Helios Runner stops the playbook shortly.';
+    }
     if (!this.canCancelDeployment()) {
       return 'Cancelling deployment is not possible.';
     }

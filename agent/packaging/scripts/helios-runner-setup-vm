@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Prepares a VM for Helios Runners, once per VM. See --help and
+# docs/admin/helios-runner-scripts.rst.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=helios-runner-common.sh
+. "$SCRIPT_DIR/helios-runner-common.sh"
+
+usage() {
+	cat <<EOF
+Usage: sudo $(basename "$0") [--binary <path>] [--unit <path>] [--dry-run]
+
+Prepares this VM for Helios Runners (once per VM; safe to run again, for
+example to upgrade the binary):
+  - installs the packages git, python3-venv, openssh-client and curl
+  - creates the Python venv $VENV with Ansible
+  - installs the binary as $AGENT_BIN
+  - installs the systemd template $UNIT_FILE (with the venv on PATH)
+  - creates $CONFIG_ROOT (mode 755, root:root)
+  - installs helios-runner-setup-vm, helios-runner-add-project and
+    helios-runner-add-environment into $SBIN
+
+Options:
+  --binary <path>  the helios-agent binary (default: helios-agent next to this script)
+  --unit <path>    the unit template (default: helios-agent@.service next to this
+                   script or in its parent directory, as in agent/packaging)
+  --dry-run        print every action without changing anything
+  -h, --help       show this help
+
+Next: sudo helios-runner-add-project --help
+EOF
+}
+
+binary="$SCRIPT_DIR/helios-agent"
+unit=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--binary) need_value "$1" $#; binary="$2"; shift 2 ;;
+	--unit) need_value "$1" $#; unit="$2"; shift 2 ;;
+	--dry-run) DRY_RUN=1; shift ;;
+	-h | --help) usage; exit 0 ;;
+	*) die "unknown argument '$1' (see --help)" ;;
+	esac
+done
+
+if [ -z "$unit" ]; then
+	for candidate in "$SCRIPT_DIR/helios-agent@.service" "$SCRIPT_DIR/../helios-agent@.service"; do
+		if [ -f "$candidate" ]; then
+			unit="$candidate"
+			break
+		fi
+	done
+	[ -n "$unit" ] || die "helios-agent@.service not found next to this script or in its parent directory; copy agent/packaging/helios-agent@.service or pass --unit"
+fi
+[ -f "$unit" ] || die "unit template not found: $unit"
+[ -f "$binary" ] || die "binary not found: $binary; copy the helios-agent binary next to this script or pass --binary <path>"
+[ "$DRY_RUN" = 1 ] || require_root
+[ -x "$binary" ] || [ "$DRY_RUN" = 1 ] || run chmod +x "$binary"
+
+# Check that the binary runs here (architecture) before anything is installed.
+if ! version="$("$binary" -version 2>&1)"; then
+	die "cannot run $binary: $version (built for another architecture? build it with GOOS=linux GOARCH=amd64 or arm64)"
+fi
+note "Installing $version"
+
+# 1. Packages.
+run apt-get update
+run env DEBIAN_FRONTEND=noninteractive apt-get install -y git python3-venv openssh-client curl
+
+# 2. Ansible in the shared venv.
+if [ -x "$R$VENV/bin/python" ] || [ -x "$R$VENV/bin/python3" ]; then
+	note "venv $VENV exists"
+else
+	run python3 -m venv "$R$VENV"
+fi
+if [ -x "$R$VENV/bin/ansible-playbook" ]; then
+	note "Ansible is installed in $VENV (upgrade: sudo $VENV/bin/pip install --upgrade ansible)"
+else
+	run "$R$VENV/bin/pip" install ansible
+fi
+
+# 3. The binary.
+binary_changed=0
+if [ -f "$R$AGENT_BIN" ] && cmp -s "$binary" "$R$AGENT_BIN"; then
+	note "$AGENT_BIN is up to date"
+else
+	run install -d -m 755 "$R$(dirname "$AGENT_BIN")"
+	run install -m 0755 "$binary" "$R$AGENT_BIN"
+	binary_changed=1
+fi
+
+# 4. The systemd template, with the venv's PATH line enabled.
+venv_path_line="Environment=PATH=$VENV/bin:/usr/bin:/bin"
+grep -qxF "#$venv_path_line" "$unit" || grep -qxF "$venv_path_line" "$unit" ||
+	die "$unit has no line '#$venv_path_line'; use the helios-agent@.service of the same Helios version"
+unit_content="$(sed "s|^#$venv_path_line\$|$venv_path_line|" "$unit")"
+if [ -f "$R$UNIT_FILE" ] && [ "$(cat "$R$UNIT_FILE")" = "$unit_content" ]; then
+	note "$UNIT_FILE is up to date"
+else
+	run install -d -m 755 "$R$(dirname "$UNIT_FILE")"
+	printf '%s\n' "$unit_content" | write_file 0644 root:root "$R$UNIT_FILE"
+	run systemctl daemon-reload
+fi
+
+# 5. The configuration root; every runner must be able to enter it.
+run install -d -m 755 "$R$CONFIG_ROOT"
+run chown root:root "$R$CONFIG_ROOT"
+
+# 6. The scripts themselves, so that the next steps run from anywhere.
+run install -d -m 755 "$R$SBIN"
+for script in helios-runner-setup-vm helios-runner-add-project helios-runner-add-environment helios-runner-common.sh; do
+	mode=0755
+	[ "$script" = helios-runner-common.sh ] && mode=0644
+	if [ -f "$R$SBIN/$script" ] && cmp -s "$SCRIPT_DIR/$script" "$R$SBIN/$script"; then
+		continue
+	fi
+	run install -m "$mode" "$SCRIPT_DIR/$script" "$R$SBIN/$script"
+done
+
+if [ "$binary_changed" = 1 ] && [ "$DRY_RUN" = 0 ] && systemctl list-units --type=service --state=active --no-legend 'helios-agent@*' 2>/dev/null | grep -q .; then
+	note "The binary changed; restart the running Helios Runners when they are idle: sudo systemctl restart 'helios-agent@*'"
+fi
+
+if [ "$DRY_RUN" = 1 ]; then
+	note "Dry run: nothing was changed."
+else
+	note "The VM is ready: $("$R$AGENT_BIN" -version 2>&1)"
+fi
+note "Next, for every project: sudo helios-runner-add-project --project <project> --helios-url <url> --repository <owner/name>"

@@ -1,0 +1,64 @@
+@startuml 06-seq-deploy
+!include style.iuml
+hide footbox
+title Sequence diagram: deploying a commit through an agent
+
+actor Developer
+actor Reviewer
+participant "Helios Server" as H
+database "Database" as Db
+participant "helios-agent" as A
+participant "Deployment\nrepository" as R
+participant "AET Vault" as V
+participant "Ansible /\nTarget VM" as T
+
+Developer -> H : POST /api/deployments/deploy\n(environmentId, branchName, commitSha)
+activate H
+H -> H : check repository role and TUM role
+H -> H : lock environment, check enabled agent assigned
+H -> Db : insert deployment
+alt environment has required reviewers
+  H -> Db : status = WAITING
+  H --> Developer : 200 (waiting for approval)
+  Reviewer -> H : POST /api/deployments/{id}/approve
+  H -> Db : status = QUEUED
+else no reviewers
+  H -> Db : status = QUEUED
+  H --> Developer : 200
+end
+deactivate H
+
+loop every 5 s
+  A -> H : POST /api/agent/poll
+  H --> A : 204 No Content
+end
+
+A -> H : POST /api/agent/poll
+activate H
+H -> Db : claim job (status = IN_PROGRESS)
+H --> A : 200 job (jobId, environmentName,\ncommitSha, requestedBy)
+deactivate H
+
+A -> A : validate against local config
+A -> R : git fetch, checkout branch
+R --> A : revision
+A -> V : login (AppRole)
+V --> A : short-lived token
+A -> T : ansible-playbook playbook -i inventory --limit group\n-e artifact_ref=sha -e environment=name\n(token in environment)
+activate T
+T -> V : read secrets
+V --> T : secrets
+
+loop while playbook runs
+  T --> A : output lines
+  A -> H : POST /api/agent/jobs/{id}/log
+  H --> A : 200 (cancelRequested = false)
+end
+
+T --> A : exit code 0
+deactivate T
+A -> V : revoke token
+A -> H : POST /api/agent/jobs/{id}/status\n(DEPLOYMENT_SUCCESS)
+H -> Db : status = DEPLOYMENT_SUCCESS
+H --> A : 200
+@enduml

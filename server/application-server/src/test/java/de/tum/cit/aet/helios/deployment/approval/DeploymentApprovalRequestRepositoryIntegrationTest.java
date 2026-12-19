@@ -118,6 +118,41 @@ class DeploymentApprovalRequestRepositoryIntegrationTest {
   }
 
   @Test
+  void attachesRowsWithoutReviewerToTheUserWithTheirLogin() {
+    // Agent deployments store a row without a user for a reviewer who never signed in.
+    for (long id = 7; id <= 8; id++) {
+      jdbc.update(
+          "INSERT INTO helios_deployment (id, environment_id, created_at, status_updated_at, "
+              + "updated_at, status, triggering_user) "
+              + "VALUES (?, 1, now(), now(), now(), 'WAITING', 'carol')",
+          id);
+    }
+    jdbc.update(
+        "INSERT INTO deployment_approval_request (helios_deployment_id, reviewer_login, state, "
+            + "created_at) VALUES (7, 'Alice', 'PENDING', now())");
+    jdbc.update(
+        "INSERT INTO deployment_approval_request (helios_deployment_id, reviewer_login, state, "
+            + "created_at) VALUES (8, 'bob', 'PENDING', now())");
+
+    int attached = repository.attachUnassignedToReviewer(REVIEWER_ID, "alice");
+
+    assertThat(attached).isEqualTo(1);
+    assertThat(
+            repository.findByReviewerAndStateIn(
+                REVIEWER_ID,
+                OPEN,
+                OffsetDateTime.now().minus(DeploymentApprovalRequest.GITHUB_APPROVAL_WINDOW)))
+        .extracting(r -> r.getHeliosDeployment().getId())
+        .containsExactlyInAnyOrder(3L, 4L, 7L);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT reviewer_id IS NULL FROM deployment_approval_request "
+                    + "WHERE helios_deployment_id = 8",
+                Boolean.class))
+        .isTrue();
+  }
+
+  @Test
   void sweepArchivesOnlyOpenRequestsOlderThanTheCutoff() {
     OffsetDateTime now = OffsetDateTime.now();
 

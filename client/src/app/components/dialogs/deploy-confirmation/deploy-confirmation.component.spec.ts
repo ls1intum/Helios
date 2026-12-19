@@ -4,10 +4,12 @@ import { By } from '@angular/platform-browser';
 import { DeployConfirmationComponent } from './deploy-confirmation.component';
 import { TestModule } from '@app/test.module';
 import { EnvironmentDeploymentReadinessDto, EnvironmentDto, EnvironmentReviewersDto } from '@app/core/modules/openapi';
+import { PermissionService } from '@app/core/services/permission.service';
 
 describe('DeployConfirmationComponent', () => {
   let component: DeployConfirmationComponent;
   let fixture: ComponentFixture<DeployConfirmationComponent>;
+  let maintainer: boolean;
 
   const environment: EnvironmentDto = {
     id: 1,
@@ -24,9 +26,10 @@ describe('DeployConfirmationComponent', () => {
   };
 
   beforeEach(async () => {
+    maintainer = true;
     await TestBed.configureTestingModule({
       imports: [DeployConfirmationComponent],
-      providers: [importProvidersFrom(TestModule)],
+      providers: [importProvidersFrom(TestModule), { provide: PermissionService, useValue: { isAtLeastMaintainer: () => maintainer } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(DeployConfirmationComponent);
@@ -194,5 +197,78 @@ describe('DeployConfirmationComponent', () => {
 
     expect(warning).toBeTruthy();
     expect(warning.textContent).toContain('Workflow #7');
+  });
+
+  describe('Helios Runner environments', () => {
+    it('explains that the Helios Runner deploys and that no GitHub workflow starts', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const note = fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]');
+      expect(note).toBeTruthy();
+      expect(note.textContent).toContain('Helios Runner');
+      expect(note.textContent).toContain('no GitHub workflow');
+    });
+
+    it('describes approval inside Helios when reviewers are required', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'AGENT' });
+      component.query = {
+        ...component.query,
+        data: signal<EnvironmentReviewersDto>({ reviewers: [{ id: 1, login: 'alice', name: 'Alice', type: 'User' }] } as EnvironmentReviewersDto),
+        isPending: signal(false),
+      } as unknown as typeof component.query;
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('approve this deployment in Helios');
+      expect(text).not.toContain('pipeline pauses');
+      expect(text).not.toContain('attempt to auto-approve');
+    });
+
+    it('does not show the note for GitHub environments', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, deploymentMethod: 'GITHUB' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]')).toBeNull();
+    });
+    it('disables Deploy and links to the playbook guide when no playbook location is in effect', async () => {
+      fixture.componentRef.setInput('environment', { ...environment, type: 'TEST', deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.textContent).toContain('No Ansible playbook configured');
+      expect(hint?.querySelector('a')?.getAttribute('href')).toBe('/repo/1/environment/runner-setup/playbook');
+      expect(component.deployDisabled()).toBe(true);
+    });
+
+    it('asks non-maintainers to contact a maintainer instead of linking the maintainer-only guide', async () => {
+      maintainer = false;
+      fixture.componentRef.setInput('environment', { ...environment, type: 'TEST', deploymentMethod: 'AGENT' });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.querySelector('a')).toBeNull();
+      expect(hint?.textContent).toContain('Ask a maintainer to set the playbook in Setup Helios Runner.');
+      expect(component.deployDisabled()).toBe(true);
+    });
+
+    it('allows deploying a Helios Runner environment with a playbook location', async () => {
+      fixture.componentRef.setInput('environment', {
+        ...environment,
+        type: 'TEST',
+        deploymentMethod: 'AGENT',
+        effectivePlaybook: { repository: 'ls1intum/artemis-ansible', branch: 'main', path: 'deploy.yml' },
+      });
+      fixture.detectChanges();
+      await fixture.whenStable();
+
+      expect(fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]')).toBeNull();
+      expect(component.deployDisabled()).toBe(false);
+    });
   });
 });

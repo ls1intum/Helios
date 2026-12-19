@@ -1,0 +1,33 @@
+<p-dialog [(visible)]="isVisible" [modal]="true" [style]="{ width: '36rem' }" [breakpoints]="{ '640px': '95vw' }" draggable="false">
+  <ng-template #header>
+    <div class="font-bold text-xl flex items-center gap-2">
+      <i-tabler name="server-bolt" class="!size-5 shrink-0" />
+      Setup Helios Runner
+    </div>
+  </ng-template>
+
+  <div class="flex flex-col gap-4 text-sm">
+    <p>
+      The Helios Runner is an agent on a VM in your network. It asks Helios for deployments and runs an Ansible playbook from a GitHub repository against your servers. Three people
+      set it up, in this order: ① → ② → ③, then back to ② to finish.
+    </p>
+
+    <ol class="flex flex-col gap-3 list-none p-0">
+      @for (step of steps; track step.guide) {
+        <li class="flex items-start gap-3 rounded-lg p-4 ring-1 ring-surface-200 dark:ring-surface-700" [attr.data-testid]="'runner-setup-step-' + step.guide">
+          <span class="flex items-center justify-center size-7 shrink-0 rounded-full bg-primary text-primary-contrast font-semibold">{{ step.number }}</span>
+          <div class="flex flex-col gap-2 grow">
+            <span class="font-semibold flex items-center gap-2">
+              <i-tabler [name]="step.icon" class="!size-5 shrink-0 text-primary" />
+              {{ step.title }}
+            </span>
+            <span class="text-muted-color"
+              ><strong>{{ step.who }}.</strong> {{ step.description }}</span
+            >
+            <p-button [label]="step.button" severity="secondary" size="small" (onClick)="open(step.guide)" [attr.data-testid]="'runner-setup-' + step.guide" />
+          </div>
+        </li>
+      }
+    </ol>
+  </div>
+</p-dialog>

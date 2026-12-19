@@ -18,10 +18,11 @@ import { injectQuery, injectMutation } from '@tanstack/angular-query-experimenta
 import { myPendingApprovalsOptions, myPendingApprovalsQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { approve, decline, PendingApprovalDto } from '@app/core/modules/openapi';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink } from 'angular-tabler-icons/icons';
+import { IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink, IconLink } from 'angular-tabler-icons/icons';
 import { QueryClient } from '@tanstack/angular-query-experimental';
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
 import { handledLocallyHeaders } from '@app/core/utils/error-handling';
+import { TumIdentityService } from '@app/core/services/tum-identity.service';
 
 /**
  * Cross-repo list of deployments waiting on the current user as a required reviewer. Each row
@@ -49,7 +50,7 @@ import { handledLocallyHeaders } from '@app/core/utils/error-handling';
     TablerIconComponent,
     PageHeadingComponent,
   ],
-  providers: [ConfirmationService, MessageService, provideTablerIcons({ IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink })],
+  providers: [ConfirmationService, MessageService, provideTablerIcons({ IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink, IconLink })],
   templateUrl: './pending-approvals.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './pending-approvals.component.css',
@@ -59,6 +60,13 @@ export class PendingApprovalsComponent {
   private confirmationService = inject(ConfirmationService);
   private messageService = inject(MessageService);
   private hostEl: ElementRef<HTMLElement> = inject(ElementRef);
+  private tumIdentityService = inject(TumIdentityService);
+
+  /**
+   * Reviewing agent deployments requires a linked TUM account (enforced by the server). Offered
+   * here because required reviewers may not be able to deploy and so never see the deploy-side link.
+   */
+  readonly tumLinkRequired = this.tumIdentityService.linkRequired;
 
   /** Source of truth for the list — polled so the badge & table stay fresh while the tab is open. */
   pendingQuery = injectQuery(() => ({
@@ -189,6 +197,10 @@ export class PendingApprovalsComponent {
     this.declineDialogVisible.set(false);
     this.inFlightDeploymentId.set(deploymentId);
     this.declineMutation.mutate({ deploymentId, comment: comment.length ? comment : null });
+  }
+
+  onLinkTum() {
+    this.tumIdentityService.link();
   }
 
   private refreshList() {

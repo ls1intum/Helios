@@ -32,11 +32,14 @@ import { TagModule } from 'primeng/tag';
 import { ToggleButtonModule } from 'primeng/togglebutton';
 import { ToggleSwitchModule } from 'primeng/toggleswitch';
 import { TooltipModule } from 'primeng/tooltip';
+import { isAgentDeployment } from '../agent-deployment';
 import { EnvironmentAccordionComponent } from '../environment-accordion/environment-accordion.component';
 import { DeployConfirmationComponent } from '@app/components/dialogs/deploy-confirmation/deploy-confirmation.component';
 import { LockConfirmationComponent } from '@app/components/dialogs/lock-confirmation/lock-confirmation.component';
+import { RunnerSetupChoiceComponent } from '@app/components/dialogs/runner-setup-choice/runner-setup-choice.component';
+import { RepositoryService } from '@app/core/services/repository.service';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconRefresh, IconServerCog, IconFilter, IconFilterPlus } from 'angular-tabler-icons/icons';
+import { IconRefresh, IconServerBolt, IconServerCog, IconFilter, IconFilterPlus } from 'angular-tabler-icons/icons';
 
 // Define an enum for environment types
 export type EnvironmentTypeFilter = 'ALL' | 'TEST' | 'STAGING' | 'PRODUCTION';
@@ -62,10 +65,11 @@ export type EnvironmentTypeFilter = 'ALL' | 'TEST' | 'STAGING' | 'PRODUCTION';
     EnvironmentAccordionComponent,
     DeployConfirmationComponent,
     LockConfirmationComponent,
+    RunnerSetupChoiceComponent,
     CheckboxModule,
     PopoverModule,
   ],
-  providers: [DatePipe, provideTablerIcons({ IconRefresh, IconServerCog, IconFilter, IconFilterPlus })],
+  providers: [DatePipe, provideTablerIcons({ IconRefresh, IconServerBolt, IconServerCog, IconFilter, IconFilterPlus })],
   changeDetection: ChangeDetectionStrategy.Eager,
   templateUrl: './environment-list-view.component.html',
 })
@@ -77,9 +81,13 @@ export class EnvironmentListViewComponent implements OnDestroy {
   private currentTime = signal(Date.now());
   private intervalId: number | undefined;
   private messageService = inject(MessageService);
+  private repositoryService = inject(RepositoryService);
 
   deployDialogVisible = signal(false);
   lockDialogVisible = signal(false);
+  runnerSetupDialogVisible = signal(false);
+  /** The repository of the current page; the Helios Runner setup guides live under it. */
+  currentRepositoryId = computed(() => this.repositoryService.currentRepositoryId());
   selectedEnv = signal<EnvironmentDto | undefined>(undefined);
 
   showLatestDeployment: boolean = true;
@@ -114,17 +122,58 @@ export class EnvironmentListViewComponent implements OnDestroy {
     },
   }));
 
+  /**
+   * Helios Runner deployments whose cancellation was sent but is not yet reflected by the environments query
+   * (`latestDeployment.cancelRequested`); their Cancel button stays disabled meanwhile.
+   */
+  readonly cancellingDeploymentIds = signal<ReadonlySet<number>>(new Set());
+
   cancelDeploymentMutation = injectMutation(() => ({
     ...cancelDeploymentMutation(),
-    onSuccess: () => {
-      this.queryClient.invalidateQueries({ queryKey: this.queryKey() });
+    onSuccess: async (_data, variables) => {
+      const agentDeploymentId = variables.body.heliosDeploymentId;
+      if (agentDeploymentId === undefined) {
+        this.queryClient.invalidateQueries({ queryKey: this.queryKey() });
+        this.messageService.add({
+          severity: 'success',
+          summary: 'Canceled',
+          detail: 'Deployment cancellation request sent successfully',
+        });
+        return;
+      }
       this.messageService.add({
         severity: 'success',
-        summary: 'Canceled',
-        detail: 'Deployment cancellation request sent successfully',
+        summary: 'Cancellation requested',
+        detail: 'The Helios Runner stops the deployment within a few seconds.',
       });
+      // Keep the button disabled until the refetched environment carries cancelRequested.
+      await this.queryClient.invalidateQueries({ queryKey: this.queryKey() });
+      this.setCancelling(agentDeploymentId, false);
+    },
+    onError: (_error, variables) => {
+      const agentDeploymentId = variables.body.heliosDeploymentId;
+      if (agentDeploymentId !== undefined) {
+        this.setCancelling(agentDeploymentId, false);
+      }
     },
   }));
+
+  isCancelPending(environment: EnvironmentDto): boolean {
+    const deploymentId = environment.latestDeployment?.id;
+    return deploymentId !== undefined && this.cancellingDeploymentIds().has(deploymentId);
+  }
+
+  private setCancelling(deploymentId: number, cancelling: boolean) {
+    this.cancellingDeploymentIds.update(ids => {
+      const next = new Set(ids);
+      if (cancelling) {
+        next.add(deploymentId);
+      } else {
+        next.delete(deploymentId);
+      }
+      return next;
+    });
+  }
 
   canUserDeploy(environment: EnvironmentDto): boolean {
     return !!(this.isLoggedIn() && (!environment.locked || this.isCurrentUserLocked(environment)) && this.hasDeployPermissions());
@@ -348,6 +397,23 @@ export class EnvironmentListViewComponent implements OnDestroy {
         severity: 'error',
         summary: 'Error',
         detail: 'No deployment found to cancel',
+      });
+      return;
+    }
+
+    // Helios Runner deployments have no GitHub workflow run; cancel them by Helios deployment id.
+    if (isAgentDeployment(environment)) {
+      this.confirmationService.confirm({
+        header: 'Cancel Deployment',
+        message: `Are you sure you want to cancel the ongoing deployment to ${environment.name}?`,
+        accept: () => {
+          const heliosDeploymentId = environment.latestDeployment?.id;
+          if (heliosDeploymentId === undefined) {
+            return;
+          }
+          this.setCancelling(heliosDeploymentId, true);
+          this.cancelDeploymentMutation.mutate({ body: { heliosDeploymentId } });
+        },
       });
       return;
     }

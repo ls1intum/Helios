@@ -2,6 +2,8 @@ package de.tum.cit.aet.helios.environment;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
+import de.tum.cit.aet.helios.agent.AgentService;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
@@ -16,7 +18,9 @@ import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettings;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsDto;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsService;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentDurationEstimate;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
@@ -46,8 +50,10 @@ import org.kohsuke.github.GHRepository;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Log4j2
@@ -64,6 +70,7 @@ public class EnvironmentService {
   private final HeliosDeploymentRepository heliosDeploymentRepository;
   private final DeploymentRepository deploymentRepository;
   @Lazy private final GitRepoSettingsService gitRepoSettingsService;
+  private final GitRepoSettingsRepository gitRepoSettingsRepository;
   private final WorkflowRepository workflowRepository;
   private final WorkflowRunRepository workflowRunRepository;
   private final ProtectionRuleRepository protectionRuleRepository;
@@ -72,9 +79,49 @@ public class EnvironmentService {
   private final GitRepoRepository gitRepoRepository;
   private final GitHubService gitHubService;
   private final NatsNotificationPublisherService notificationPublisherService;
+  private final AgentRepository agentRepository;
+  private final AgentService agentService;
 
   public Optional<EnvironmentDto> getEnvironmentById(Long id) {
-    return findScopedById(id).map(EnvironmentDto::fromEnvironment);
+    return findScopedById(id)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    agentOnline(environment),
+                    projectDefaultPlaybook(environment)));
+  }
+
+  /**
+   * The playbook a Helios Runner deployment of this environment runs: the environment's override
+   * if set, else the project default, else none.
+   */
+  public Optional<PlaybookLocation> effectivePlaybook(Environment environment) {
+    return environment.getPlaybookOverride().or(() -> projectDefaultPlaybook(environment));
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Environment environment) {
+    return environment.getRepository() == null
+        ? Optional.empty()
+        : projectDefaultPlaybook(environment.getRepository().getRepositoryId());
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Long repositoryId) {
+    return gitRepoSettingsRepository
+        .findByRepositoryRepositoryId(repositoryId)
+        .flatMap(GitRepoSettings::getPlaybookDefault);
+  }
+
+  /** Whether the agent of an AGENT environment is online; null for other methods. */
+  private Boolean agentOnline(Environment environment) {
+    if (environment.getDeploymentMethod() != Environment.DeploymentMethod.AGENT) {
+      return null;
+    }
+    return agentRepository.findByEnvironmentId(environment.getId()).stream()
+        .anyMatch(agent -> agentService.isOnline(agent.getLastSeenAt()));
   }
 
   public Optional<Environment.Type> getEnvironmentTypeById(Long id) {
@@ -101,13 +148,15 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository.findByRepositoryRepositoryIdOrderByNameAsc(repositoryId).stream()
         .map(
             environment -> {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment), projectDefault);
             })
         .collect(Collectors.toList());
   }
@@ -117,6 +166,7 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository
         .findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(repositoryId)
         .stream()
@@ -125,29 +175,41 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment), projectDefault);
             })
         .collect(Collectors.toList());
   }
 
   public List<EnvironmentDto> getEnvironmentsByRepositoryId(Long repositoryId) {
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository
         .findByRepositoryRepositoryIdOrderByCreatedAtDesc(repositoryId)
         .stream()
-        .map(EnvironmentDto::fromEnvironment)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    null,
+                    projectDefault))
         .collect(Collectors.toList());
   }
 
   /**
-   * Computes median pre-deploy and deploy duration estimates from previous deployments for the
-   * given environment.
+   * Computes median pre-deploy and deploy duration estimates from previous deployments of the
+   * given environment made with its current deployment method (a Helios Runner deployment has no
+   * build, so GitHub durations would mislead).
    *
    * @param environment the environment whose duration estimates should be loaded
    * @return a duration estimate, or {@code null} when no usable historical data exists
    */
   private DeploymentDurationEstimate computeEstimate(Environment environment) {
     List<Object[]> rows =
-        heliosDeploymentRepository.findMedianDurationsByEnvironmentId(environment.getId());
+        heliosDeploymentRepository.findMedianDurationsByEnvironmentId(
+            environment.getId(), environment.getDeploymentMethod().name());
     if (rows == null || rows.isEmpty()) {
       return null;
     }
@@ -518,7 +580,18 @@ public class EnvironmentService {
 
     environmentRepository.save(environment);
 
-    return EnvironmentDto.fromEnvironment(environment);
+    return toDto(environment);
+  }
+
+  /** The DTO of an environment without latest deployment or status, with its playbook. */
+  public EnvironmentDto toDto(Environment environment) {
+    return EnvironmentDto.fromEnvironment(
+        environment,
+        LatestDeploymentUnion.none(),
+        Optional.empty(),
+        null,
+        null,
+        projectDefaultPlaybook(environment));
   }
 
   /**
@@ -532,6 +605,7 @@ public class EnvironmentService {
    *     no environment is found with the specified ID
    * @throws EnvironmentException if the environment is locked and cannot be disabled
    */
+  @Transactional
   public Optional<EnvironmentDto> updateEnvironment(Long id, EnvironmentDto environmentDto)
       throws EnvironmentException {
     return environmentRepository
@@ -609,6 +683,15 @@ public class EnvironmentService {
                                     "Workflow not found with ID: " + workflowId));
                 environment.setDeploymentWorkflow(wf);
               }
+              if (environmentDto.deploymentMethod() != null
+                  && environmentDto.deploymentMethod() != environment.getDeploymentMethod()) {
+                // Same row lock as deployment creation: a deployment created concurrently is
+                // either committed (and seen as active here) or waits and is refused afterwards.
+                environmentRepository.lockById(environment.getId());
+                rejectMethodChangeWhileDeploymentActive(environment);
+                environment.setDeploymentMethod(environmentDto.deploymentMethod());
+              }
+              updatePlaybookOverride(environment, environmentDto.playbookOverride());
               updateRequiredPreDeploymentWorkflows(environment, environmentDto);
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());
@@ -618,8 +701,28 @@ public class EnvironmentService {
               }
 
               environmentRepository.save(environment);
-              return EnvironmentDto.fromEnvironment(environment);
+              return toDto(environment);
             });
+  }
+
+  /**
+   * Applies the playbook override of an update: null (or all fields null) leaves it unchanged, all
+   * fields empty clear it, otherwise all three are validated and replace it together (a mix of
+   * null and set fields is rejected).
+   */
+  private void updatePlaybookOverride(
+      Environment environment, EnvironmentDto.PlaybookLocationDto override) {
+    if (override == null
+        || (override.repository() == null
+            && override.branch() == null
+            && override.path() == null)) {
+      return;
+    }
+    Optional<PlaybookLocation> playbook =
+        PlaybookLocation.ofUpdate(override.repository(), override.branch(), override.path());
+    environment.setPlaybookRepository(playbook.map(PlaybookLocation::repository).orElse(null));
+    environment.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
+    environment.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
   }
 
   private void updateRequiredPreDeploymentWorkflows(
@@ -813,6 +916,11 @@ public class EnvironmentService {
       return;
     }
 
+    // Agent jobs are never aged out here; only the agent silence timeout ends them.
+    if (deployment.isAgentDeployment()) {
+      throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
+    }
+
     OffsetDateTime statusUpdatedAt = deployment.getStatusUpdatedAt();
     boolean deploymentIsStale =
         statusUpdatedAt != null
@@ -825,6 +933,22 @@ public class EnvironmentService {
 
     deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
     heliosDeploymentRepository.save(deployment);
+  }
+
+  /**
+   * Refuses to switch the deployment method while the latest deployment is still waiting, queued
+   * or running: it would be left to a path that no longer serves the environment.
+   */
+  private void rejectMethodChangeWhileDeploymentActive(Environment environment) {
+    heliosDeploymentRepository
+        .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+        .filter(deployment -> isActiveDeploymentStatus(deployment.getStatus()))
+        .ifPresent(
+            deployment -> {
+              throw new ResponseStatusException(
+                  HttpStatus.CONFLICT,
+                  "The deployment method cannot be changed while a deployment is active.");
+            });
   }
 
   private boolean isActiveDeploymentStatus(HeliosDeployment.Status status) {

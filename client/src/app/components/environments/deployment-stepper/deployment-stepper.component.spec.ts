@@ -83,6 +83,18 @@ describe('DeploymentStepperComponent', () => {
     expect(text).toContain('Pre-deployment timer might be inaccurate depending on GitHub runner availability.');
   });
 
+  it('explains a queued Helios Runner deployment without mentioning GitHub runners', async () => {
+    fixture.componentRef.setInput('deployment', deployment(timer({ title: 'Deployment Queued', showQueuedMessage: true })));
+    fixture.componentRef.setInput('agent', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Deployment is queued right now.');
+    expect(text).toContain('Helios Runner');
+    expect(text).not.toContain('GitHub');
+  });
+
   it('uses backend step statuses for severity and progress', async () => {
     const currentTimer = timer({
       steps: [

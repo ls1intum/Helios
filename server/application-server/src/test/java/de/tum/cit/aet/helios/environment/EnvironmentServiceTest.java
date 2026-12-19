@@ -23,6 +23,7 @@ import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsService;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
@@ -54,6 +55,7 @@ public class EnvironmentServiceTest {
   @Mock private HeliosDeploymentRepository heliosDeploymentRepository;
   @Mock private DeploymentRepository deploymentRepository;
   @Mock private GitRepoSettingsService gitRepoSettingsService;
+  @Mock private GitRepoSettingsRepository gitRepoSettingsRepository;
   @Mock private EnvironmentScheduler environmentScheduler;
   @Mock private WorkflowRepository workflowRepository;
   @Mock private WorkflowRunRepository workflowRunRepository;

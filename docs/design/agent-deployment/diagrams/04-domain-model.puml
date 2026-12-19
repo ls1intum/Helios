@@ -1,0 +1,75 @@
+@startuml 04-domain-model
+!include style.iuml
+title Class diagram: domain model (new and changed classes)
+
+hide empty members
+
+class Environment <<changed>> {
+  id : Long
+  name : String
+  type : Type
+  deploymentMethod : DeploymentMethod
+  locked : boolean
+}
+
+enum DeploymentMethod <<new>> {
+  GITHUB
+  AGENT
+}
+
+class Agent <<new>> {
+  id : Long
+  name : String
+  enabled : boolean
+  lastSeenAt : OffsetDateTime
+  enrollmentTokenHash : String
+  tokenHash : String
+}
+
+class HeliosDeployment <<changed>> {
+  id : Long
+  status : Status
+  sha : String
+  branchName : String
+  cancelRequested : boolean
+  createdAt : OffsetDateTime
+  statusUpdatedAt : OffsetDateTime
+}
+
+enum Status {
+  WAITING
+  QUEUED
+  IN_PROGRESS
+  DEPLOYMENT_SUCCESS
+  FAILED
+  CANCELLED
+}
+
+class DeploymentLogChunk <<new>> {
+  seq : int
+  text : String
+  createdAt : OffsetDateTime
+}
+
+class DeploymentApprovalRequest {
+  state : State
+  reviewerLogin : String
+}
+
+class User {
+  login : String
+}
+
+Environment --> DeploymentMethod
+note right of DeploymentMethod : GITHUB = GitHub + Gateway (existing)\nAGENT = Helios Runner (new)\nChosen per environment by a maintainer.
+HeliosDeployment --> Status
+
+Agent "0..1" -- "1..*" Environment : serves >
+note on link : An environment is served by\nat most one agent.
+HeliosDeployment "*" --> "1" Environment : targets
+HeliosDeployment "*" --> "0..1" Agent : claimed by
+HeliosDeployment "1" *-- "*" DeploymentLogChunk : log
+HeliosDeployment "1" *-- "*" DeploymentApprovalRequest
+HeliosDeployment "*" --> "1" User : creator
+DeploymentApprovalRequest "*" --> "0..1" User : reviewer
+@enduml

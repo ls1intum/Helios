@@ -75,7 +75,7 @@ public class EnvironmentController {
   @PutMapping("/{id}/lock")
   public ResponseEntity<?> lockEnvironment(@PathVariable Long id) {
     Optional<Environment> environment = environmentService.lockEnvironment(id);
-    return ResponseEntity.ok(EnvironmentDto.fromEnvironment(environment.get()));
+    return ResponseEntity.ok(environmentService.toDto(environment.get()));
   }
 
   @EnforceAtLeastWritePermission
@@ -83,7 +83,7 @@ public class EnvironmentController {
   public ResponseEntity<?> extendEnvironmentLock(@PathVariable Long id) {
     Optional<Environment> environment = environmentService.extendEnvironmentLock(id);
     return environment
-        .map(env -> ResponseEntity.ok(EnvironmentDto.fromEnvironment(env)))
+        .map(env -> ResponseEntity.ok(environmentService.toDto(env)))
         .orElse(ResponseEntity.notFound().build());
   }
 
