@@ -52,7 +52,7 @@ RUN case "${TARGETARCH}" in \
 # Stage 2: Build Keycloak image
 # We use the specific version of Keycloak to avoid any changes in the realm.json file
 # Do NOT update on renovatebot PRs
-FROM quay.io/keycloak/keycloak:26.8.3
+FROM quay.io/keycloak/keycloak:26.8.4
 
 COPY --from=java-runtime /opt/java/openjdk /opt/java/openjdk
 ENV JAVA_HOME=/opt/java/openjdk
