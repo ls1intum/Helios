@@ -28,6 +28,21 @@ spring:
 springdoc:
     default-produces-media-type: application/json
 
+management:
+    endpoints:
+        web:
+            # Served below /api so the reverse proxy forwards it like every other API route.
+            base-path: /api/actuator
+            exposure:
+                # Only the health endpoint is exposed; everything else stays off the web.
+                include: health
+    endpoint:
+        health:
+            # Status only (UP/DOWN), never the component details.
+            show-details: never
+            probes:
+                enabled: true
+
 logging:
     level:
         org.kohsuke.github.GitHubClient: INFO
