@@ -24,8 +24,8 @@ import org.springframework.web.util.HtmlUtils;
  * <p>The payloads are built right away, in the caller's transaction, so lazy associations can
  * still be loaded. They are published only after that transaction commits, so a rolled-back
  * deploy or status change emails nobody. Without a transaction they are published at once. The
- * notification publisher applies the per-user gates (notifications enabled, notification email, staging
- * allow-list and the preference of the payload's type).
+ * notification publisher applies the per-user gates (notifications enabled, notification email,
+ * staging allow-list and the preference of the payload's type).
  *
  * <p>The notification module writes the values straight into HTML without escaping, so free-text
  * values are HTML-escaped here; numeric ids are not.
