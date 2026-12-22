@@ -1,6 +1,6 @@
 # helios-agent
 
-The deployment agent for the **Helios Runner** deployment method. It runs inside the private
+The deployment agent of the **Helios Runner**, the way Helios deploys. It runs inside the private
 network, polls Helios for deployment jobs, validates each job against its local allow-list
 (`environments` in `config.yaml`), validates the playbook location sent with the job (repository, branch, path) against the repository configured for the environment, brings its clone of that playbook repository up to date, obtains
 a short-lived Vault token (AppRole, optional: without a `vault` section no token is requested), runs

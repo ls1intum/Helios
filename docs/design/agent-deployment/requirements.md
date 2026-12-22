@@ -1,5 +1,7 @@
 # Helios Agent Deployment — Requirements
 
+> **Note:** This is a historical design document. The *GitHub + Gateway* deployment method it compares against was retired in Helios 2.0.0; the Helios Runner is now the only deployment method.
+
 | | |
 |---|---|
 | **Document** | Software Requirements Specification |

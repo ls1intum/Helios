@@ -7,9 +7,9 @@ Deployment Agents (Helios Runner)
     :depth: 2
 
 This guide is for administrators who set up deployment agents and run the pilot.
-It explains how the **Helios Runner** deployment method works, what you have to prepare
-(playbook repository, AET Vault, Keycloak), how to create and install an agent, and how to roll
-the method out environment by environment.
+It explains how deployments with the **Helios Runner** work, what you have to prepare
+(playbook repository, AET Vault, Keycloak), how to create and install an agent, and how to bring
+environments onto it one by one.
 
 For the design background see the System Design and Requirements documents in
 ``docs/design/agent-deployment/``.
@@ -17,24 +17,16 @@ For the design background see the System Design and Requirements documents in
 Overview
 --------
 
-Every environment in Helios has a **deployment method**, chosen by an admin in the
-environment's edit form:
+Since Helios 2.0.0 the Helios Runner is the **only** way to deploy. The earlier method (*GitHub +
+Gateway*, a GitHub Actions workflow reaching the VMs through an SSH gateway) was retired, and there
+is no method selector any more. A deployment is a job in a queue inside Helios. An **agent** inside
+the AET VPN picks it up, updates its clone of the **playbook repository**, optionally obtains a
+short-lived Vault token, runs the environment's Ansible playbook over SSH and reports status and log
+back to Helios.
 
-.. list-table::
-   :header-rows: 1
-
-   * - Method
-     - What happens when someone deploys
-   * - **GitHub + Gateway** (default)
-     - Helios dispatches a GitHub Actions workflow, which reaches the target VMs through an SSH
-       gateway. Nothing changes for these environments.
-   * - **Helios Runner**
-     - The deployment becomes a job in a queue inside Helios. An **agent** inside the AET VPN picks
-       it up, updates its clone of the **playbook repository**, optionally obtains a short-lived Vault token,
-       runs the environment's Ansible playbook over SSH and reports status and log back to Helios.
-
-Both methods exist side by side. Each environment switches on its own and can be switched back with
-one setting. The long-term goal is to retire *GitHub + Gateway*.
+Environments are still synced from GitHub, and required reviewers still come from the GitHub
+environment protection rules, but approvals happen in Helios. An environment of a project without an
+agent shows a grey **No Helios Runner** tag and cannot be deployed.
 
 How a deployment with Helios Runner works:
 
@@ -154,8 +146,8 @@ environment list opens one in-app guide per role):
    whether it is private.
 #. **VM operator** (VM guide; for example the local ITG): installs and starts the agent with the
    enrollment token and tells the project admin when it is online.
-#. **Project admin** again: checks that the agent is ``online`` and only then switches the
-   environments' deployment method to Helios Runner. Switched earlier, deployments wait in the queue.
+#. **Project admin** again: checks that the agent is ``online``. Deployments started earlier wait in
+   the queue until it is.
 
 #. **Create the agent.** Use the API as a repository admin (the endpoint requires the same
    authentication as the rest of the Helios API, for example the ``Authorization`` header of a
@@ -216,20 +208,25 @@ Other administration calls:
 
    Re-enabling a disabled agent does not make its old token valid again.
 
-Choosing the deployment method of an environment
-------------------------------------------------
+Deploying an environment
+------------------------
 
-An admin opens the environment's edit form and selects **Helios Runner** instead of
-**GitHub + Gateway**. The setting can be changed back at any time; the next deployment uses the
-method that is selected at that moment.
+Every environment deploys through the Helios Runner. The environment edit page has no deployment
+workflow, workflow branch or pre-deployment workflow fields; it only has the optional playbook
+override. An environment is deployable when an agent serves it and a playbook location is set.
 
-For an agent environment, note:
+When something is missing, the environment shows a tag instead:
+
+- **No Helios Runner** (grey): the project has no agent for this environment.
+- **Agent offline** (red): the agent has not contacted Helios recently.
+
+Note:
 
 - A deployment needs an **enabled agent** that serves the environment; otherwise Helios refuses it.
 - A deployment in ``WAITING``, ``QUEUED`` or ``IN_PROGRESS`` blocks further deployments to that
-  environment until it finishes or is cancelled. While it does, the environment's deployment method
-  cannot be changed either (``409``). Every deployment keeps the method it was created with, so an
-  agent only ever claims deployments created for *Helios Runner*, and GitHub events never touch them.
+  environment until it finishes or is cancelled. GitHub events never touch these deployments.
+- Deploying needs a **linked TUM account**. Reviewers get an *approval needed* email, and the creator
+  of a deployment gets a *deployment failed* email if it fails.
 - If the agent is offline (no contact for ``helios.agent.offline-after``, default one minute), the
   environment shows an **Agent offline** tag and queued jobs wait until the agent is back.
 - Agent deployments are timed out **only** by the silence timeout: if an agent is silent for
@@ -513,7 +510,7 @@ The in-app VM guide (*Setup Helios Runner*, step 3) shows every command; it is f
 only. The scripts ``helios-runner-setup-vm``, ``helios-runner-add-project`` and
 ``helios-runner-add-environment`` in ``agent/packaging/scripts`` automate these steps, see
 :doc:`helios-runner-scripts`. The Helios steps (create the agent, check it is online, assign environments, switch the
-deployment method) are in the Helios guide (step 2) for the project admin.
+playbook) are in the Helios guide (step 2) for the project admin.
 ``agent/packaging/helios-agent.service`` remains for a host with a single agent (user
 ``helios-agent``, ``/etc/helios-agent/config.yaml``, ``/var/lib/helios-agent``).
 
@@ -561,14 +558,13 @@ deployment method) are in the Helios guide (step 2) for the project admin.
    /etc/helios-agent/<project>/enrollment.env``), run ``systemctl daemon-reload``
    and restart. The token file now holds the agent's own token.
 #. Tell the project admin that the agent is running. They verify in Helios (``GET /api/agents``)
-   that it is ``online`` and then switch the environments to Helios Runner.
+   that it is ``online``.
 
 To add an environment to a project later, the project admin assigns it with
 ``PUT /api/agents/{id}/environments`` (the list replaces the current one) and sends the VM operator
 its name and inventory group. The VM operator gives the agent access to the new servers, adds the
 environment to ``/etc/helios-agent/<project>/config.yaml``, runs
-``systemctl restart helios-agent@<project>`` and tells the project admin, who then switches the
-environment.
+``systemctl restart helios-agent@<project>`` and tells the project admin, who then checks that the environment can be deployed.
 
 Operations:
 
@@ -673,11 +669,12 @@ configuration has no ``vault`` section.
 
 #. The playbook exists in the playbook repository and takes ``artifact_ref`` (for the pilot, the
    playbooks of #148).
-#. Check what the environment's current GitHub workflow does around ``ansible-playbook`` -- secrets,
-   variables, database migrations -- and reproduce it in the playbook.
+#. If the environment was deployed by a GitHub workflow before, check what that workflow did around
+   ``ansible-playbook`` -- secrets, variables, database migrations -- and reproduce it in the
+   playbook.
 #. Its secrets are available to the playbook: in files on the agent host, or, if Vault is used, under
    the tier's path with a policy that can read them.
-#. In Helios, set the deployment method of the environment to **Helios Runner** (a deployment is
+#. In Helios, check that the environment is served by the agent (a deployment is
    refused while neither the project default nor the environment has a playbook).
 #. Verify:
 
@@ -697,8 +694,6 @@ configuration has no ``vault`` section.
      in the job, in Helios nor in the log. If Vault is configured, the same holds for the Vault token.
    - **Changed playbook:** commit a change to the playbook repository and check that the next job
      uses it.
-   - **Switch back:** set the environment back to *GitHub + Gateway*, deploy, and then switch to
-     *Helios Runner* again. Other environments with *GitHub + Gateway* must deploy exactly as before.
 
 **Once, on at least one environment**
 
@@ -715,9 +710,9 @@ Rollout order
 #. **Production agent and environments**, outside exam periods. This needs the TUM requirement on, a
    separate production agent with its own Vault identity, the public reachability of Helios removed,
    and this guide followed once by someone who did not write it.
-#. **Retire the old method** (long-term goal): delete the deployment workflows and deploy secrets
-   from GitHub, close the SSH gateway and, as a separate infrastructure change, remove Helios's public
-   reachability (except the GitHub webhook endpoint).
+#. **Clean up after the old method** (retired in Helios 2.0.0): delete the old deployment workflows
+   and deploy secrets from GitHub, close the SSH gateway and, as a separate infrastructure change,
+   remove Helios's public reachability (except the GitHub webhook endpoint).
 
 Troubleshooting
 ---------------
@@ -739,9 +734,6 @@ Troubleshooting
    * - Deployment fails with *Deployment is still in progress, please wait.* (HTTP ``500``)
      - Another deployment of the environment is still ``WAITING``, ``QUEUED`` or ``IN_PROGRESS``.
        Wait for it or cancel it.
-   * - Changing the deployment method is refused with ``409``
-     - The latest deployment of the environment is still ``WAITING``, ``QUEUED`` or
-       ``IN_PROGRESS``. Wait for it or cancel it first.
    * - Agent receives ``401``
      - The agent was disabled or its token is wrong. Replace it as described under rotating an
        agent token: disable it, release its environments, then create a new agent and enroll again.

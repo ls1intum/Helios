@@ -11,7 +11,7 @@ Troubleshooting Helios
 How to Re-Deploy Helios from GitHub Actions
 --------------------------------------------
 
-To trigger a re-deployment of Helios without accessing the server manually, follow these steps using GitHub Actions:
+This section is about deploying Helios itself. Projects deployed with Helios use the Helios Runner (see :doc:`agents`). To trigger a re-deployment of Helios without accessing the server manually, follow these steps using GitHub Actions:
 
 - Open the Helios GitHub Repository
 - Go to the Actions Tab
