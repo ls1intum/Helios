@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.tum.cit.aet.helios.auth.AuthService;
-import de.tum.cit.aet.helios.deployment.github.GitHubDeploymentDto;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentApiResponse;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentDto;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
@@ -20,7 +19,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,8 +64,6 @@ public class GitHubService {
   private GHOrganization gitHubOrganization;
 
   public record WorkflowRunState(String status, String conclusion, OffsetDateTime updatedAt) {}
-
-  public record DeploymentState(String state, OffsetDateTime updatedAt) {}
 
   @Value("${helios.clientBaseUrl:http://localhost:4200}")
   private String heliosClientBaseUrl;
@@ -270,20 +266,6 @@ public class GitHubService {
       String responseBody = response.body().string();
       return objectMapper.readValue(responseBody, GitHubEnvironmentApiResponse.class);
     }
-  }
-
-  /**
-   * Retrieves a GitHub deployment iterator for a given repository and environment.
-   *
-   * @param repository the GitHub repository as a GHRepository object
-   * @param environmentName the environment name
-   * @param since an optional timestamp to fetch deployments since
-   * @return a GitHubDeploymentIterator object
-   */
-  public Iterator<GitHubDeploymentDto> getDeploymentIterator(
-      GHRepository repository, String environmentName, Optional<OffsetDateTime> since) {
-    return new GitHubDeploymentIterator(
-        repository, environmentName, okHttpClient, getRequestBuilder(), objectMapper, since);
   }
 
   /**
@@ -671,53 +653,6 @@ public class GitHubService {
           : root.path("conclusion").asText(null);
       OffsetDateTime updatedAt = parseOffsetDateTime(root.path("updated_at"));
       return Optional.of(new WorkflowRunState(status, conclusion, updatedAt));
-    }
-  }
-
-  /**
-   * Fetches the latest deployment state directly from GitHub.
-   *
-   * @param repoNameWithOwner repository in format "owner/repo"
-   * @param deploymentId deployment ID
-   * @return optional deployment state (empty for 404 / empty status list / no body)
-   * @throws IOException if the GitHub API call fails
-   */
-  public Optional<DeploymentState> getLatestDeploymentState(
-      String repoNameWithOwner, long deploymentId) throws IOException {
-    // get the first item from the list of statuses, which is the latest status for the deployment
-    String url =
-        String.format(
-            "https://api.github.com/repos/%s/deployments/%d/statuses?per_page=1",
-            repoNameWithOwner, deploymentId);
-
-    Request request = getRequestBuilder().url(url).get().build();
-
-    try (Response response = okHttpClient.newCall(request).execute()) {
-      if (response.code() == 404) {
-        log.warn(
-            "Deployment {} not found on GitHub for repository {}",
-            deploymentId,
-            repoNameWithOwner);
-        return Optional.empty();
-      }
-      if (!response.isSuccessful()) {
-        handleErrorResponse(response, "fetch deployment state for deployment " + deploymentId);
-      }
-
-      ResponseBody responseBody = response.body();
-      if (responseBody == null) {
-        return Optional.empty();
-      }
-
-      JsonNode root = objectMapper.readTree(responseBody.string());
-      if (!root.isArray() || root.isEmpty()) {
-        return Optional.empty();
-      }
-
-      JsonNode latest = root.get(0);
-      String state = latest.path("state").asText(null);
-      OffsetDateTime updatedAt = parseOffsetDateTime(latest.path("updated_at"));
-      return Optional.of(new DeploymentState(state, updatedAt));
     }
   }
 

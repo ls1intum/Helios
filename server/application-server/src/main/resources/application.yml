@@ -90,8 +90,6 @@ notification:
 
 reconciliation:
     enabled: ${RECONCILIATION_ENABLED:true}
-    deployments:
-        cron: "${RECONCILIATION_DEPLOYMENTS_CRON:0 */15 * * * *}"
     workflow-runs:
         cron: "${RECONCILIATION_WORKFLOW_RUNS_CRON:0 7/15 * * * *}"
 

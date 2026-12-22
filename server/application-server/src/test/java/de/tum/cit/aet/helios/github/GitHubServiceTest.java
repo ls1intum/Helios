@@ -22,7 +22,6 @@ import static org.mockito.Mockito.when;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.tum.cit.aet.helios.auth.AuthService;
-import de.tum.cit.aet.helios.deployment.github.GitHubDeploymentDto;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentApiResponse;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentDto;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
@@ -34,10 +33,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import okhttp3.Call;
@@ -430,20 +427,6 @@ class GitHubServiceTest {
     IOException exception =
         assertThrows(IOException.class, () -> gitHubService.getEnvironments(mockRepository));
     assertTrue(exception.getMessage().contains("GitHub API call failed with response code: 500"));
-  }
-
-  @Test
-  void getDeploymentIterator() {
-    GHRepository mockRepository = mock(GHRepository.class);
-    String environmentName = "prod";
-    Optional<OffsetDateTime> since = Optional.of(OffsetDateTime.now());
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-
-    java.util.Iterator<GitHubDeploymentDto> iterator =
-        gitHubService.getDeploymentIterator(mockRepository, environmentName, since);
-
-    assertNotNull(iterator);
-    assertTrue(iterator instanceof GitHubDeploymentIterator);
   }
 
   @Test

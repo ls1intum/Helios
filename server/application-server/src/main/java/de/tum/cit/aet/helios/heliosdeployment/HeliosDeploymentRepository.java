@@ -26,9 +26,6 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
 
   Optional<HeliosDeployment> findTopByEnvironmentOrderByCreatedAtDesc(Environment environment);
 
-  Optional<HeliosDeployment> findTopByEnvironmentAndBranchNameOrderByCreatedAtDesc(
-      Environment environment, String branchName);
-
   List<HeliosDeployment> findByEnvironmentAndDeploymentIdIsNull(Environment environment);
 
   @SuppressWarnings("checkstyle:MethodName")
@@ -57,8 +54,6 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
   List<HeliosDeployment> findByRepositoryIdAndSourceBranchNameOrderByCreatedAtDesc(
       @Param("repositoryId") Long repositoryId,
       @Param("sourceBranchName") String sourceBranchName);
-
-  Optional<HeliosDeployment> findByDeploymentId(Long deploymentId);
 
   Optional<HeliosDeployment> findByWorkflowRunId(Long workflowRunId);
 

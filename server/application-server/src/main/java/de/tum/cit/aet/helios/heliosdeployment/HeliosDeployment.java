@@ -245,16 +245,4 @@ public class HeliosDeployment {
       case IO_ERROR, UNKNOWN -> Deployment.State.UNKNOWN;
     };
   }
-
-  public static HeliosDeployment.Status mapDeploymentStateToHeliosStatus(Deployment.State state) {
-    return switch (state) {
-      case WAITING, PENDING -> Status.WAITING;
-      case IN_PROGRESS -> Status.IN_PROGRESS;
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case FAILURE, ERROR -> Status.FAILED;
-      case CANCELLED -> Status.CANCELLED;
-      case UNKNOWN, INACTIVE -> Status.UNKNOWN;
-      case QUEUED -> Status.QUEUED;
-    };
-  }
 }
