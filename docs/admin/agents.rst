@@ -217,8 +217,8 @@ override. An environment is deployable when an agent serves it and a playbook lo
 
 When something is missing, the environment shows a tag instead:
 
-- **No Helios Runner** (grey): the project has no agent for this environment.
-- **Agent offline** (red): the agent has not contacted Helios recently.
+- **No Helios Runner** (grey): the project has no enabled agent yet.
+- **Agent offline** (red): no connected agent serves this environment.
 
 Note:
 
@@ -509,7 +509,7 @@ the same host. ``<project>`` is a short lower-case name such as ``artemis``
 The in-app VM guide (*Setup Helios Runner*, step 3) shows every command; it is for the VM operator
 only. The scripts ``helios-runner-setup-vm``, ``helios-runner-add-project`` and
 ``helios-runner-add-environment`` in ``agent/packaging/scripts`` automate these steps, see
-:doc:`helios-runner-scripts`. The Helios steps (create the agent, check it is online, assign environments, switch the
+:doc:`helios-runner-scripts`. The Helios steps (create the agent, check it is online, assign environments, set the
 playbook) are in the Helios guide (step 2) for the project admin.
 ``agent/packaging/helios-agent.service`` remains for a host with a single agent (user
 ``helios-agent``, ``/etc/helios-agent/config.yaml``, ``/var/lib/helios-agent``).

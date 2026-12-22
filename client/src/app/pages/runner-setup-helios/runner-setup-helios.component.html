@@ -82,11 +82,14 @@
     </li>
 
     <li class="flex flex-col gap-2" data-testid="switch">
-      <h3 class="text-lg font-semibold">5. Switch the environments and deploy</h3>
-      <p class="font-semibold">Switch an environment only after its Helios Runner is online; otherwise its deployments wait in the queue.</p>
+      <h3 class="text-lg font-semibold">5. Run a test deployment</h3>
+      <p class="font-semibold">
+        Deploy only after its Helios Runner is online (the environment no longer shows "No Helios Runner" or "Agent offline"); otherwise its deployments wait in the queue.
+      </p>
       <p>
-        For each environment, set the Deployment Method to Helios Runner on its edit page (admins only; open it from the
-        <a [routerLink]="environmentListLink()" class="underline underline-offset-2">environment list</a>). Then run a test deployment.
+        Once the Helios Runner is online and a playbook is set, deploy each environment once from the
+        <a [routerLink]="environmentListLink()" class="underline underline-offset-2">environment list</a> as a test. Every environment deploys through the Helios Runner, and
+        deploying requires a linked TUM account.
       </p>
     </li>
   </ol>
@@ -102,7 +105,7 @@
         </div>
       </li>
       <li>Send the VM operator the name of the environment and its inventory group. They add it on the VM as described in the VM guide.</li>
-      <li>When the VM operator confirms, switch the environment to Helios Runner as in step 5.</li>
+      <li>When the VM operator confirms, run a test deployment as in step 5.</li>
     </ol>
   </section>
 
@@ -121,7 +124,7 @@
     <p>
       The new Helios Runner must be enrolled on the VM again. Send the VM operator the new enrollment token over a private channel. They remove the old token file
       <code>/var/lib/helios-agent-&lt;project&gt;/token</code> and repeat the first start of the VM guide (enrollment file with the new token, restart, remove the file and the
-      drop-in). Switch nothing; the environments keep their Deployment Method.
+      drop-in). The environments need no change.
     </p>
   </section>
 </div>

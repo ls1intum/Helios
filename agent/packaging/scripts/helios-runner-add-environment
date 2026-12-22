@@ -310,5 +310,5 @@ if [ "$DRY_RUN" = 1 ]; then
 else
 	note "Environment '$environment' is configured for the Helios Runner $project."
 	note "When the keys are installed, check: sudo $(basename "$0") --check --project $project --environment $environment"
-	note "Then tell the project admin, who switches the environment to the Helios Runner."
+	note "Then tell the project admin, who checks it in Helios and runs a test deployment."
 fi

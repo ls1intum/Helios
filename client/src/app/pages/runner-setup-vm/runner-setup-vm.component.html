@@ -44,7 +44,7 @@
       <li>the playbook repository and whether it is private</li>
     </ul>
     <p>
-      The project admin creates the Helios Runner in Helios and switches the environments to it after you report it online, see the
+      The project admin creates the Helios Runner in Helios and runs a test deployment after you report it online, see the
       <a [routerLink]="heliosGuideLink()" class="underline underline-offset-2">Helios guide</a>.
     </p>
   </section>
@@ -241,8 +241,8 @@
     <li class="flex flex-col gap-2" data-testid="tell-admin">
       <h3 class="text-lg font-semibold">14. Tell the project admin</h3>
       <p>
-        Tell the project admin that the Helios Runner <code>&lt;project&gt;</code> is online. They check it in Helios and switch the environments to it. If you have not done so
-        yet, hand the public SSH keys of step 8 to whoever manages the target servers.
+        Tell the project admin that the Helios Runner <code>&lt;project&gt;</code> is online. They check it in Helios and run a test deployment. If you have not done so yet, hand
+        the public SSH keys of step 8 to whoever manages the target servers.
       </p>
     </li>
   </ol>
@@ -260,6 +260,6 @@
       <li>Restart the project's Helios Runner so it reads the new configuration:</li>
     </ol>
     <app-copy-block [text]="commands.restart" />
-    <p>Then tell the project admin, who switches the environment to Helios Runner.</p>
+    <p>Then tell the project admin, who checks it in Helios and runs a test deployment.</p>
   </section>
 </div>

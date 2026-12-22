@@ -216,12 +216,11 @@ Uncomment the volume in the ``docker-compose.yml`` file and mount the ``realm.js
 
 .. _keycloak-tum-identity:
 
-TUM Identity (Agent Environments)
----------------------------------
+TUM Identity
+------------
 
-Deploying to an environment whose deployment method is ``AGENT`` (and cancelling or approving
-deployments there) requires a **linked TUM identity**, so a GitHub account that was never linked
-cannot deploy there. Users still log in with GitHub. They link a TUM account once through Keycloak's
+Deploying to any environment (and cancelling or approving deployments) requires a **linked TUM identity**, so a GitHub account that was never linked
+cannot deploy. Users still log in with GitHub. They link a TUM account once through Keycloak's
 application-initiated account linking (``kc_action=idp_link:<alias>``); the client offers a
 *Link TUM account* button next to *Deploy* for this.
 

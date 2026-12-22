@@ -50,9 +50,9 @@ describe('RunnerSetupHeliosComponent', () => {
     expect(handover.querySelector('a')?.getAttribute('href')).toBe('/repo/7/environment/runner-setup/vm');
   });
 
-  it('should check that the Helios Runner is online before switching', () => {
+  it('should check that the Helios Runner is online before deploying', () => {
     expect(section('online-check').textContent).toContain('"online": true');
-    expect(section('switch').textContent).toContain('only after its Helios Runner is online');
+    expect(section('switch').textContent).toContain('Deploy only after its Helios Runner is online');
   });
 
   it('should explain how to add an environment later', () => {

@@ -81,7 +81,7 @@ Deployment Workflow
        <a href="https://github.com/ls1intum/Artemis" target="_blank" rel="noopener noreferrer">
          Artemis
        </a>
-       repository, deployments for PRs and default branches rely on the <strong>build workflow</strong> completing successfully before the deployment can start. For other branches deployed directly to test servers, the build may be triggered <em>during</em> deployment. Therefore, deployments of non-default branches (not part of a PR to the default branch) may take more time.
+       repository, deployments for PRs and default branches rely on the <strong>build workflow</strong> completing successfully before the deployment can start.
      </p>
      <a href="../../../_static/images/user_guide/build-workflow-status.png" target="_blank">
        <img src="../../../_static/images/user_guide/build-workflow-status.png" alt="GitHub build workflow status example" style="height: 512px;" />

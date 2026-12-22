@@ -8,7 +8,7 @@ import { injectQuery } from '@tanstack/angular-query-experimental';
 /**
  * Guide for the project admin: the Helios part of setting up a Helios Runner. It comes after the playbook
  * guide and before the VM guide: create the Helios Runner, hand the enrollment token and the environment
- * details to the VM operator, wait until the Helios Runner is online, then switch the environments to it.
+ * details to the VM operator, wait until the Helios Runner is online, then run a test deployment.
  * The agent API is admin only, so every call carries the repository header.
  */
 @Component({

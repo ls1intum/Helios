@@ -88,5 +88,5 @@ SSH (accepting the server's host key) and the service:
 
    sudo helios-runner-add-environment --check --project artemis --environment artemis-test1.artemis.cit.tum.de
 
-When every line says ``OK``, tell the project admin, who switches the environment to the Helios
-Runner.
+When every line says ``OK``, tell the project admin, who checks it in Helios and runs a test
+deployment.

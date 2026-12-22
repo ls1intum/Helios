@@ -28,7 +28,7 @@
 
 ## Global Constraints
 
-- Never use the words "frontend"/"backend" anywhere (code, comments, commits, docs).
+- Use "client" and "server" for the client/server split, never the other two terms, anywhere (code, comments, commits, docs).
 - Commit messages: conventional commits (`feat(server): …`, `fix(client): …`, `docs: …`), **no AI attribution / Co-Authored-By lines**.
 - Match surrounding code style and comment density; JavaDoc/JSDoc on new public members as the codebase does.
 - Integration test classes are named `*IT` (repo convention).
