@@ -2,6 +2,7 @@ package de.tum.cit.aet.helios.agent;
 
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.notification.DeploymentNotificationService;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,7 @@ public class AgentJobTimeoutService {
   private final HeliosDeploymentRepository deploymentRepository;
   private final AgentJobService agentJobService;
   private final TransactionTemplate transactionTemplate;
+  private final DeploymentNotificationService deploymentNotificationService;
 
   /** An agent silent for this long is assumed dead. */
   @Value("${helios.agent.silent-after:PT10M}")
@@ -52,6 +54,7 @@ public class AgentJobTimeoutService {
                       log.warn("Agent went silent, failing deployment {}", d.getId());
                       d.setStatus(HeliosDeployment.Status.FAILED);
                       agentJobService.appendSystemLine(d.getId(), "agent went silent");
+                      deploymentNotificationService.notifyDeploymentFailed(d);
                     }));
   }
 }

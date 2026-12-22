@@ -14,7 +14,6 @@
       "pullRequest": "4",
       "environment": "test-server-1",
       "repositoryId": "894434738",
-      "githubWorkflowUrl": "https://github.com/ege-test-org/galiia-repo/actions/runs/14157186792",
       "repositoryName": "ege-test-org/galiia-repo"
     }
     -->
@@ -69,16 +68,6 @@
             text-decoration: none;
             border-radius: 5px;
             margin-top: 20px;
-        }
-
-        .github-button {
-            display: inline-block;
-            background-color: #24292e;
-            color: white;
-            padding: 10px 20px;
-            text-decoration: none;
-            border-radius: 5px;
-            margin-top: 10px;
         }
 
         .alert-icon {
@@ -143,7 +132,7 @@
         <p>Please check the deployment logs and status for more details about what went wrong.</p>
 
         <div class="buttons-container">
-            <a href="${githubWorkflowUrl}" class="github-button">View GitHub Workflow</a>
+            <a href="${heliosBaseUrl}/repo/${repositoryId}/environment/list" class="button">View Deployment Log in Helios</a>
         </div>
 
     </div>

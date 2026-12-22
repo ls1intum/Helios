@@ -6,16 +6,14 @@ import de.tum.cit.aet.helios.notification.NotificationPreference;
  * Payload for the {@code deployment-failure} e‑mail notification.
  * This payload is used to inform users about a failed deployment.
  *
- * <p>Not sent at the moment: it was sent for failed GitHub workflow deployments, which Helios 2.0.0
- * no longer runs. It is kept, together with its notification preference, so Helios Runner
- * deployments can send it again.
+ * <p>Sent to the creator of a Helios Runner deployment when it fails: the agent reports
+ * {@code FAILED}, the agent abandons the job or the agent goes silent.
  *
  * @param username The username of the user who triggered the deployment.
  * @param sourceBranch The source branch of the deployment.
  * @param pullRequest The pull request associated with the deployment.
  * @param environment The environment where the deployment failed.
  * @param repositoryId The ID of the repository where the deployment occurred.
- * @param githubWorkflowUrl The URL of the GitHub workflow run.
  * @param repositoryName The name of the repository where the deployment occurred.
  */
 public record DeploymentFailurePayload(
@@ -23,7 +21,6 @@ public record DeploymentFailurePayload(
     String sourceBranch,
     String pullRequest,
     String environment,
-    String githubWorkflowUrl,
     String repositoryId,
     String repositoryName
 ) implements EmailNotificationPayload {

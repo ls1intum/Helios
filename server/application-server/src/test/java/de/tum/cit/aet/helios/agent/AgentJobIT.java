@@ -6,6 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -19,6 +23,8 @@ import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
+import de.tum.cit.aet.helios.nats.NatsNotificationPublisherService;
+import de.tum.cit.aet.helios.notification.email.DeploymentFailurePayload;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -43,6 +50,7 @@ class AgentJobIT extends HeliosIntegrationTest {
   private static final long ENV_2 = 12L;
   private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
   private static final int CAP = 5 * 1024 * 1024;
+  private static final long CREATOR_ID = 77L;
 
   @Autowired private AgentService agentService;
   @Autowired private AgentRepository agentRepository;
@@ -51,6 +59,7 @@ class AgentJobIT extends HeliosIntegrationTest {
   @Autowired private DeploymentService deploymentService;
   @Autowired private EnvironmentService environmentService;
   @Autowired private EnvironmentRepository environmentRepository;
+  @MockitoBean private NatsNotificationPublisherService notificationPublisher;
 
   private JdbcTemplate jdbc;
   private Agent agent1;
@@ -62,6 +71,12 @@ class AgentJobIT extends HeliosIntegrationTest {
     jdbc = new JdbcTemplate(dataSource);
     jdbc.execute("TRUNCATE TABLE repository CASCADE");
     jdbc.execute("TRUNCATE TABLE agent CASCADE");
+    jdbc.execute("TRUNCATE TABLE public.\"user\" CASCADE");
+    jdbc.update(
+        "INSERT INTO public.\"user\" (id, login, name, avatar_url, followers, following, "
+            + "has_logged_in, notifications_enabled) VALUES (?, 'octocat', 'Octo Cat', 'x', "
+            + "0, 0, true, true)",
+        CREATOR_ID);
     jdbc.update(
         "INSERT INTO repository (repository_id, has_issues, has_projects, has_wiki, is_archived, "
             + "is_disabled, is_private, stargazers_count, watchers_count, name_with_owner) "
@@ -134,6 +149,28 @@ class AgentJobIT extends HeliosIntegrationTest {
     long id = insertDeployment(ENV_1, "IN_PROGRESS");
     jdbc.update("UPDATE helios_deployment SET agent_id = ? WHERE id = ?", agent1.getId(), id);
     return id;
+  }
+
+  /** An IN_PROGRESS job of agent 1 started by the user "octocat". */
+  private long runningJobWithCreator() {
+    long id = runningJob();
+    jdbc.update("UPDATE helios_deployment SET user_id = ? WHERE id = ?", CREATOR_ID, id);
+    return id;
+  }
+
+  /** Exactly one failure email, to the creator, about env-1 of ls1intum/repo. */
+  private void verifyOneFailureEmailToCreator() {
+    verify(notificationPublisher)
+        .send(
+            argThat(user -> "octocat".equals(user.getLogin())),
+            argThat(
+                payload ->
+                    payload instanceof DeploymentFailurePayload failure
+                        && failure.username().equals("octocat")
+                        && failure.environment().equals("env-1")
+                        && failure.sourceBranch().equals("main")
+                        && failure.repositoryId().equals(String.valueOf(REPO))
+                        && failure.repositoryName().equals("ls1intum/repo")));
   }
 
   private String statusOf(long id) {
@@ -708,5 +745,52 @@ class AgentJobIT extends HeliosIntegrationTest {
     reportStatus(token1, id, "FAILED")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.cancelRequested", is(true)));
+  }
+
+  // ---- failure email ----
+
+  @Test
+  void status_failed_emailsTheCreatorOnce() throws Exception {
+    long id = runningJobWithCreator();
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+    // a repeated report changes nothing and sends nothing
+    reportStatus(token1, id, "FAILED").andExpect(status().isOk());
+
+    verifyOneFailureEmailToCreator();
+  }
+
+  @Test
+  void status_successOrCancelled_emailsNobody() throws Exception {
+    long succeeded = runningJobWithCreator();
+    reportStatus(token1, succeeded, "DEPLOYMENT_SUCCESS").andExpect(status().isOk());
+    long cancelled = runningJobWithCreator();
+    reportStatus(token1, cancelled, "CANCELLED").andExpect(status().isOk());
+
+    verify(notificationPublisher, never()).send(any(), any());
+  }
+
+  @Test
+  void poll_abandonedJob_emailsTheCreatorOnce() throws Exception {
+    long abandoned = runningJobWithCreator();
+    poll(token1).andExpect(status().isNoContent());
+    poll(token1).andExpect(status().isNoContent());
+
+    assertThat(statusOf(abandoned)).isEqualTo("FAILED");
+    verifyOneFailureEmailToCreator();
+  }
+
+  @Test
+  void timeout_silentAgent_emailsTheCreatorOnce() {
+    long silent = runningJobWithCreator();
+    jdbc.update(
+        "UPDATE agent SET last_seen_at = ? WHERE id = ?",
+        OffsetDateTime.now().minusMinutes(11),
+        agent1.getId());
+
+    timeoutService.failSilentAgentJobs();
+    timeoutService.failSilentAgentJobs();
+
+    assertThat(statusOf(silent)).isEqualTo("FAILED");
+    verifyOneFailureEmailToCreator();
   }
 }

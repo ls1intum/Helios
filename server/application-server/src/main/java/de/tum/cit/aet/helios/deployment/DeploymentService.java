@@ -24,9 +24,11 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.notification.DeploymentNotificationService;
 import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
+import de.tum.cit.aet.helios.user.User;
 import de.tum.cit.aet.helios.user.UserRepository;
 import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -71,6 +73,7 @@ public class DeploymentService {
   private final DeploymentLogChunkRepository logChunkRepository;
   private final TumIdentityPolicy tumIdentityPolicy;
   private final TransactionTemplate transactionTemplate;
+  private final DeploymentNotificationService deploymentNotificationService;
 
   public Optional<DeploymentDto> getDeploymentById(Long id) {
     Long repositoryId = RepositoryContext.getRepositoryId();
@@ -255,21 +258,33 @@ public class DeploymentService {
     environmentService.markStatusAsChanged(environment);
   }
 
+  /**
+   * Creates a PENDING approval request per eligible reviewer and emails the reviewers who have a
+   * Helios user row once the deploy commits. A reviewer without one gets no email: there is no
+   * address to send to.
+   */
   private void createPendingApprovals(
       HeliosDeployment deployment, EnvironmentService.ReviewerResolution reviewers) {
     String creatorLogin =
         deployment.getCreator() != null ? deployment.getCreator().getLogin() : null;
+    List<User> notified = new ArrayList<>();
     for (String reviewerLogin : reviewers.userLogins()) {
       if (reviewers.preventSelfReview() && reviewerLogin.equals(creatorLogin)) {
         continue;
       }
+      User reviewer = userRepository.findByLoginIgnoreCase(reviewerLogin).orElse(null);
       DeploymentApprovalRequest row = new DeploymentApprovalRequest();
       row.setHeliosDeployment(deployment);
       row.setReviewerLogin(reviewerLogin);
-      row.setReviewer(userRepository.findByLoginIgnoreCase(reviewerLogin).orElse(null));
+      row.setReviewer(reviewer);
       row.setState(DeploymentApprovalRequest.State.PENDING);
+      if (reviewer != null) {
+        row.setEmailSentAt(OffsetDateTime.now());
+        notified.add(reviewer);
+      }
       approvalRequestRepository.save(row);
     }
+    deploymentNotificationService.notifyReviewers(deployment, notified);
   }
 
   private Environment lockEnvironment(Environment environment) {

@@ -35,6 +35,7 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.notification.DeploymentNotificationService;
 import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
 import de.tum.cit.aet.helios.workflow.WorkflowRun;
@@ -82,6 +83,7 @@ public class DeploymentServiceTest {
   @Mock private DeploymentLogChunkRepository logChunkRepository;
   @Mock private TumIdentityPolicy tumIdentityPolicy;
   @Mock private TransactionTemplate transactionTemplate;
+  @Mock private DeploymentNotificationService deploymentNotificationService;
 
   private Deployment deployment;
   private GitRepository gitRepository;
@@ -321,6 +323,55 @@ public class DeploymentServiceTest {
     verify(approvalRequestRepository).save(captor.capture());
     assertEquals("alice", captor.getValue().getReviewerLogin());
     assertEquals(DeploymentApprovalRequest.State.PENDING, captor.getValue().getState());
+  }
+
+  @Test
+  public void deploy_agentMethod_withReviewers_emailsReviewersWithAUserRow() {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L))
+        .thenReturn(
+            Optional.of(
+                new EnvironmentService.ReviewerResolution(
+                    false, java.util.Set.of("alice", "ghost"), java.util.Set.of())));
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+    de.tum.cit.aet.helios.user.User alice = new de.tum.cit.aet.helios.user.User();
+    alice.setId(2L);
+    alice.setLogin("alice");
+    when(userRepository.findByLoginIgnoreCase("alice")).thenReturn(Optional.of(alice));
+    when(userRepository.findByLoginIgnoreCase("ghost")).thenReturn(Optional.empty());
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    ArgumentCaptor<DeploymentApprovalRequest> rows =
+        ArgumentCaptor.forClass(DeploymentApprovalRequest.class);
+    verify(approvalRequestRepository, times(2)).save(rows.capture());
+    DeploymentApprovalRequest aliceRow =
+        rows.getAllValues().stream()
+            .filter(r -> r.getReviewerLogin().equals("alice"))
+            .findFirst()
+            .orElseThrow();
+    DeploymentApprovalRequest ghostRow =
+        rows.getAllValues().stream()
+            .filter(r -> r.getReviewerLogin().equals("ghost"))
+            .findFirst()
+            .orElseThrow();
+    Assertions.assertNotNull(aliceRow.getEmailSentAt());
+    Assertions.assertNull(ghostRow.getEmailSentAt());
+    ArgumentCaptor<HeliosDeployment> created = ArgumentCaptor.forClass(HeliosDeployment.class);
+    verify(heliosDeploymentRepository).saveAndFlush(created.capture());
+    verify(deploymentNotificationService).notifyReviewers(created.getValue(), List.of(alice));
+  }
+
+  @Test
+  public void deploy_agentMethod_withoutReviewers_emailsNobody() {
+    arrangeAgentEnvironment(true);
+    when(environmentService.resolveReviewers(1L)).thenReturn(Optional.empty());
+    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
+
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+
+    verify(approvalRequestRepository, never()).save(any());
+    verify(deploymentNotificationService, never()).notifyReviewers(any(), any());
   }
 
   @Test

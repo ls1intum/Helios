@@ -10,6 +10,7 @@ import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunkRepository;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
+import de.tum.cit.aet.helios.notification.DeploymentNotificationService;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -52,6 +53,7 @@ public class AgentJobService {
   private final AgentRepository agentRepository;
   private final EnvironmentService environmentService;
   private final EnvironmentRepository environmentRepository;
+  private final DeploymentNotificationService deploymentNotificationService;
 
   /**
    * Hands the oldest queued job of the agent's environments to the agent. Exclusive: the row is
@@ -94,6 +96,7 @@ public class AgentJobService {
         deploymentRepository.findInProgressOfAgentForUpdate(agent.getId())) {
       abandoned.setStatus(HeliosDeployment.Status.FAILED);
       appendSystemLine(abandoned.getId(), ABANDONED_LINE);
+      deploymentNotificationService.notifyDeploymentFailed(abandoned);
     }
   }
 
@@ -135,6 +138,8 @@ public class AgentJobService {
       Environment environment = deployment.getEnvironment();
       environmentRepository.updateDeployedAt(environment.getId(), OffsetDateTime.now());
       environmentService.markStatusAsChanged(environment);
+    } else if (terminal == HeliosDeployment.Status.FAILED) {
+      deploymentNotificationService.notifyDeploymentFailed(deployment);
     }
     return new CancelFlagResponse(deployment.isCancelRequested());
   }

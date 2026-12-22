@@ -3,7 +3,12 @@ package de.tum.cit.aet.helios.deployment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.is;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -19,6 +24,8 @@ import de.tum.cit.aet.helios.environment.EnvironmentDto;
 import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
+import de.tum.cit.aet.helios.nats.NatsNotificationPublisherService;
+import de.tum.cit.aet.helios.notification.email.DeploymentApprovalRequestPayload;
 import de.tum.cit.aet.helios.user.UserRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -54,6 +61,7 @@ class AgentDeployIT extends HeliosIntegrationTest {
   @Autowired private ObjectMapper objectMapper;
   @Autowired private TransactionTemplate transactionTemplate;
   @MockitoBean private AuthService authService;
+  @MockitoBean private NatsNotificationPublisherService notificationPublisher;
 
   private JdbcTemplate jdbc;
   private String agentToken;
@@ -382,5 +390,62 @@ class AgentDeployIT extends HeliosIntegrationTest {
     } finally {
       RepositoryContext.clear();
     }
+  }
+
+  // ---- approval email ----
+
+  @Test
+  void deploy_withRequiredReviewers_emailsEachReviewerWithAUserRowAfterCommit() {
+    jdbc.update(
+        "INSERT INTO public.\"user\" (id, login, name, avatar_url, followers, following, "
+            + "has_logged_in, notifications_enabled) VALUES (78, 'alice', 'Alice', 'x', "
+            + "0, 0, true, true)");
+    jdbc.update(
+        "INSERT INTO environment_protection_rule (id, environment_id, rule_type, "
+            + "prevent_self_review, reviewers) VALUES (1, ?, 'REQUIRED_REVIEWERS', false, "
+            + "?::jsonb)",
+        AGENT_ENV,
+        "[{\"type\":\"User\",\"reviewer\":{\"login\":\"alice\"}},"
+            + "{\"type\":\"User\",\"reviewer\":{\"login\":\"ghost\"}}]");
+
+    deploy(AGENT_ENV, "feat/x", SHA);
+
+    long id = onlyDeploymentId(AGENT_ENV);
+    assertThat(statusOf(id)).isEqualTo("WAITING");
+    verify(notificationPublisher)
+        .send(
+            argThat(user -> "alice".equals(user.getLogin())),
+            eq(
+                new DeploymentApprovalRequestPayload(
+                    "alice",
+                    "agent-env",
+                    "ls1intum/repo",
+                    String.valueOf(REPO),
+                    String.valueOf(id),
+                    "octocat",
+                    "feat/x",
+                    SHA)));
+    verify(notificationPublisher).send(any(), any());
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT email_sent_at IS NOT NULL FROM deployment_approval_request "
+                    + "WHERE reviewer_login = 'alice'",
+                Boolean.class))
+        .isTrue();
+    // no user row: no address to send to
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT email_sent_at IS NULL FROM deployment_approval_request "
+                    + "WHERE reviewer_login = 'ghost'",
+                Boolean.class))
+        .isTrue();
+  }
+
+  @Test
+  void deploy_withoutRequiredReviewers_emailsNobody() {
+    deploy(AGENT_ENV, SHA);
+
+    assertThat(statusOf(onlyDeploymentId(AGENT_ENV))).isEqualTo("QUEUED");
+    verify(notificationPublisher, never()).send(any(), any());
   }
 }
