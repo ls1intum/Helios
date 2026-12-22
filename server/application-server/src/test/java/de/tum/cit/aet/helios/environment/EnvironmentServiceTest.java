@@ -381,7 +381,7 @@ public class EnvironmentServiceTest {
   }
 
   @Test
-  public void testMaintainerCanNotUnlockWithActiveDeploymentBeforeTimeout() {
+  public void testMaintainerCanNotUnlockWithActiveDeployment() {
     final User otherUser = new User();
     otherUser.setId(2L);
     environment.setLocked(true);
@@ -406,56 +406,33 @@ public class EnvironmentServiceTest {
   }
 
   @Test
-  public void testMaintainerCanUnlockWithStaleActiveDeployment() {
-    final User otherUser = new User();
-    otherUser.setId(2L);
-    environment.setLocked(true);
-    environment.setLockedBy(otherUser);
-    environment.setLockedAt(OffsetDateTime.now().minusMinutes(30));
-    HeliosDeployment deployment =
-        createHeliosDeployment(
-            HeliosDeployment.Status.WAITING, OffsetDateTime.now().minusMinutes(21));
+  public void testLockOwnerCanNotUnlockWithAnOldActiveDeployment() {
+    // GitHub deployments used to be aged out to UNKNOWN after 20 minutes; nothing is anymore.
+    for (Environment.DeploymentMethod method : Environment.DeploymentMethod.values()) {
+      for (HeliosDeployment.Status status :
+          List.of(
+              HeliosDeployment.Status.WAITING,
+              HeliosDeployment.Status.QUEUED,
+              HeliosDeployment.Status.IN_PROGRESS)) {
+        environment.setLocked(true);
+        environment.setLockedBy(user);
+        environment.setLockedAt(OffsetDateTime.now().minusDays(1));
+        HeliosDeployment deployment =
+            createHeliosDeployment(status, OffsetDateTime.now().minusDays(1));
+        deployment.setDeploymentMethod(method);
 
-    when(authService.getUserFromGithubId()).thenReturn(user);
-    when(authService.isAtLeastMaintainer()).thenReturn(true);
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(environmentRepository.save(any(Environment.class))).thenReturn(environment);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(deployment));
+        when(authService.getUserFromGithubId()).thenReturn(user);
+        when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
+            .thenReturn(Optional.of(environment));
+        when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
+            .thenReturn(Optional.of(deployment));
 
-    EnvironmentDto result = environmentService.unlockEnvironment(1L);
-
-    assertNotNull(result);
-    assertFalse(result.locked());
-    assertEquals(HeliosDeployment.Status.UNKNOWN, deployment.getStatus());
-    verify(heliosDeploymentRepository, times(1)).save(deployment);
-    verify(environmentRepository, times(1)).save(any(Environment.class));
-  }
-
-  @Test
-  public void testLockOwnerCanUnlockWithStaleActiveDeployment() {
-    environment.setLocked(true);
-    environment.setLockedBy(user);
-    environment.setLockedAt(OffsetDateTime.now().minusMinutes(30));
-    HeliosDeployment deployment =
-        createHeliosDeployment(
-            HeliosDeployment.Status.IN_PROGRESS, OffsetDateTime.now().minusMinutes(21));
-
-    when(authService.getUserFromGithubId()).thenReturn(user);
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(environmentRepository.save(any(Environment.class))).thenReturn(environment);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(deployment));
-
-    EnvironmentDto result = environmentService.unlockEnvironment(1L);
-
-    assertNotNull(result);
-    assertFalse(result.locked());
-    assertEquals(HeliosDeployment.Status.UNKNOWN, deployment.getStatus());
-    verify(heliosDeploymentRepository, times(1)).save(deployment);
-    verify(environmentRepository, times(1)).save(any(Environment.class));
+        assertThrows(DeploymentException.class, () -> environmentService.unlockEnvironment(1L));
+        assertEquals(status, deployment.getStatus());
+      }
+    }
+    verify(heliosDeploymentRepository, never()).save(any());
+    verify(environmentRepository, never()).save(any(Environment.class));
   }
 
   @Test
@@ -800,8 +777,6 @@ public class EnvironmentServiceTest {
       HeliosDeployment.Status status, OffsetDateTime statusUpdatedAt) {
     HeliosDeployment deployment = new HeliosDeployment();
     deployment.setEnvironment(environment);
-    // The stale-deployment timeouts covered here apply to historical GitHub deployments only.
-    deployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     deployment.setStatus(status);
     deployment.setStatusUpdatedAt(statusUpdatedAt);
     return deployment;

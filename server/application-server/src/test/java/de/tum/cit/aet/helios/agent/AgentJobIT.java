@@ -486,7 +486,7 @@ class AgentJobIT extends HeliosIntegrationTest {
         OffsetDateTime.now().minusMinutes(25),
         id);
     Environment env = environmentRepository.findById(ENV_1).orElseThrow();
-    // agent jobs are never aged out by the 20-minute rule, heartbeat or not
+    // agent jobs are never aged out, heartbeat or not
     assertThat(canRedeploy(env))
         .isFalse();
     assertThat(statusOf(id)).isEqualTo("IN_PROGRESS");
@@ -502,7 +502,7 @@ class AgentJobIT extends HeliosIntegrationTest {
   }
 
   private Boolean canRedeploy(Environment env) {
-    return ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", env, 20L);
+    return ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", env);
   }
 
   // ---- timeout ----

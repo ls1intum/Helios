@@ -16,20 +16,15 @@ import org.springframework.stereotype.Repository;
 public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployment, Long> {
 
   /**
-   * Take a pessimistic write lock on a deployment row to serialise concurrent approve/decline
-   * calls. The transaction holding the lock is the only one that can transition this deployment's
-   * approval state, so the GitHub API call is never made twice for the same deployment.
+   * Take a pessimistic write lock on a deployment row to serialise concurrent approve/decline and
+   * cancel calls. The transaction holding the lock is the only one that can transition this
+   * deployment's approval state.
    */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("select d from HeliosDeployment d where d.id = :id")
   Optional<HeliosDeployment> findByIdForUpdate(@Param("id") Long id);
 
   Optional<HeliosDeployment> findTopByEnvironmentOrderByCreatedAtDesc(Environment environment);
-
-  Optional<HeliosDeployment>
-      findTopByBranchNameAndDeploymentMethodAndCreatedAtLessThanEqualOrderByCreatedAtDesc(
-          String branchName, Environment.DeploymentMethod deploymentMethod,
-          OffsetDateTime eventTime);
 
   Optional<HeliosDeployment> findTopByEnvironmentAndBranchNameOrderByCreatedAtDesc(
       Environment environment, String branchName);
@@ -68,20 +63,6 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
   Optional<HeliosDeployment> findByWorkflowRunId(Long workflowRunId);
 
   @Query(
-      "SELECT new de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentWorkflowJobTimingMeta("
-          + "hd.id, hd.workflowStartedAt, hd.status, hd.deployJobStartedAt, "
-          + "hd.preDeployDurationSeconds, hd.deployDurationSeconds, hd.deploymentId, "
-          + "hd.createdAt, workflow.id, config.deployJobName, wr.runStartedAt, wr.workflow.id) "
-          + "FROM HeliosDeployment hd "
-          + "JOIN hd.environment environment "
-          + "LEFT JOIN environment.deploymentWorkflow workflow "
-          + "LEFT JOIN DeploymentWorkflowConfig config ON config.workflow = workflow "
-          + "LEFT JOIN WorkflowRun wr ON wr.id = hd.workflowRunId "
-          + "WHERE hd.workflowRunId = :workflowRunId")
-  Optional<HeliosDeploymentWorkflowJobTimingMeta> findWorkflowJobTimingMetaByWorkflowRunId(
-      @Param("workflowRunId") Long workflowRunId);
-
-  @Query(
       value =
           "SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY sub.pre_deploy_duration_seconds)"
               + " AS median_pre_deploy, "
@@ -101,37 +82,10 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
   List<Object[]> findMedianDurationsByEnvironmentId(@Param("environmentId") Long environmentId);
 
   /**
-   * Finds deployments that are stuck in incomplete state for more than the specified duration.
-   *
-   * @param threshold Time threshold; deployments with statusUpdatedAt before this time
-   * @return List of deployments stuck in incomplete state beyond the time threshold
-   */
-  @Query(
-      "SELECT hd FROM HeliosDeployment hd "
-          + "JOIN FETCH hd.environment e "
-          + "JOIN FETCH e.repository r "
-          + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
-          + "AND hd.statusUpdatedAt < :threshold "
-          + "AND hd.workflowRunId IS NOT NULL "
-          + "AND hd.deploymentMethod <> 'AGENT'")
-  List<HeliosDeployment> findStuckDeploymentsWithWorkflowRunId(
-      @Param("threshold") OffsetDateTime threshold);
-
-  @Query(
-      "SELECT hd FROM HeliosDeployment hd "
-          + "WHERE hd.status IN ('IN_PROGRESS', 'WAITING', 'QUEUED') "
-          + "AND hd.statusUpdatedAt < :threshold "
-          + "AND hd.deploymentId IS NULL "
-          + "AND hd.workflowRunId IS NULL "
-          + "AND hd.deploymentMethod <> 'AGENT'")
-  List<HeliosDeployment> findStuckDeploymentsWithoutDeploymentIdAndWorkflowRunIdIsNull(
-      @Param("threshold") OffsetDateTime threshold);
-
-  /**
    * Claims the oldest queued agent deployment of the given environments. Only rows marked AGENT
-   * are eligible: GitHub deployments pass through QUEUED too. The row lock with SKIP LOCKED makes
-   * the claim exclusive under concurrency; must run inside a transaction. The environment ids must
-   * not be empty.
+   * are eligible (historical GitHub deployments are never claimed). The row lock with SKIP LOCKED
+   * makes the claim exclusive under concurrency; must run inside a transaction. The environment ids
+   * must not be empty.
    */
   @Query(
       value =

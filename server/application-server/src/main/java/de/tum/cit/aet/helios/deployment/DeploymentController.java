@@ -5,8 +5,8 @@ import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -83,22 +83,18 @@ public class DeploymentController {
   }
 
   /**
-   * Cancels an ongoing deployment.
+   * Cancels an ongoing Helios Runner deployment.
    *
-   * @param cancelRequest The request containing the workflow run ID to cancel
+   * @param cancelRequest The request containing the id of the deployment to cancel
    * @return ResponseEntity with a success message
    */
   @EnforceAtLeastWritePermission
   @PostMapping("/cancel")
   public ResponseEntity<String> cancelDeployment(
       @Valid @RequestBody CancelDeploymentRequest cancelRequest) {
-    if (cancelRequest.heliosDeploymentId() != null) {
-      // Called through the service proxy so the cancellation runs in one locked transaction.
-      deploymentService.cancelAgentDeployment(cancelRequest.heliosDeploymentId());
-      return ResponseEntity.ok("Deployment cancellation requested successfully");
-    }
-    String result = deploymentService.cancelDeployment(cancelRequest);
-    return ResponseEntity.ok(result);
+    // Called through the service proxy so the cancellation runs in one locked transaction.
+    deploymentService.cancelAgentDeployment(cancelRequest.heliosDeploymentId());
+    return ResponseEntity.ok("Deployment cancellation requested successfully");
   }
 
   /** Playbook output of an agent deployment; it can contain infrastructure details. */

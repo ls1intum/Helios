@@ -184,62 +184,6 @@ public class GitHubService {
   }
 
   /**
-   * Dispatches a workflow for a given repository.
-   *
-   * @param repoNameWithOwners the repository name with owners
-   * @param workflowFileNameOrId the workflow file name or ID
-   * @param ref the reference (branch or tag) to run the workflow on
-   * @param inputs the inputs for the workflow
-   * @throws IOException if an I/O error occurs
-   */
-  public WorkflowDispatchResult dispatchWorkflow(
-      String repoNameWithOwners,
-      String workflowFileNameOrId,
-      String ref,
-      Map<String, Object> inputs)
-      throws IOException {
-    final String url =
-        String.format(
-            "https://api.github.com/repos/%s/actions/workflows/%s/dispatches",
-            repoNameWithOwners, workflowFileNameOrId);
-
-    var payload = Map.of("ref", ref, "inputs", inputs, "return_run_details", true);
-    String jsonPayload = objectMapper.writeValueAsString(payload);
-
-    RequestBody requestBody =
-        RequestBody.create(jsonPayload, MediaType.get("application/json; charset=utf-8"));
-
-    Request request =
-        getRequestBuilder()
-            .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .url(url)
-            .post(requestBody)
-            .build();
-
-    try (Response response = okHttpClient.newCall(request).execute()) {
-      if (!response.isSuccessful()) {
-        handleErrorResponse(response, "workflow dispatch");
-      }
-
-      if (response.body() == null) {
-        return WorkflowDispatchResult.empty();
-      }
-
-      String responseBody = response.body().string();
-      if (responseBody.isBlank()) {
-        return WorkflowDispatchResult.empty();
-      }
-
-      try {
-        return objectMapper.readValue(responseBody, WorkflowDispatchResult.class);
-      } catch (JsonProcessingException e) {
-        log.warn("Failed to parse workflow dispatch run details, continuing without them", e);
-        return WorkflowDispatchResult.empty();
-      }
-    }
-  }
-
-  /**
    * Retrieves environments from a GitHub repository and maps them to the GitHubEnvironmentDto.
    *
    * @param repository the GitHub repository as a GHRepository object

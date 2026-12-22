@@ -58,7 +58,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class EnvironmentService {
 
-  private static final long ACTIVE_DEPLOYMENT_UNLOCK_TIMEOUT_MINUTES = 20;
   private static final String ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE =
       "Cancel the ongoing deployment before unlocking this environment.";
 
@@ -888,37 +887,18 @@ public class EnvironmentService {
         .collect(Collectors.toList());
   }
 
+  // Only the agent's report or the agent silence timeout end a Helios Runner job, so an active
+  // deployment always blocks. GitHub deployments still active at the 2.0.0 upgrade were marked
+  // UNKNOWN by the migration and no longer block.
   private void validateNoBlockingActiveDeployment(Environment environment) {
-    Optional<HeliosDeployment> latestDeployment =
-        heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment);
-
-    if (latestDeployment.isEmpty()) {
-      return;
-    }
-
-    HeliosDeployment deployment = latestDeployment.get();
-
-    if (!isActiveDeploymentStatus(deployment.getStatus())) {
-      return;
-    }
-
-    // Agent jobs are never aged out here; only the agent silence timeout ends them.
-    if (deployment.isAgentDeployment()) {
+    boolean blocked =
+        heliosDeploymentRepository
+            .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+            .map(deployment -> isActiveDeploymentStatus(deployment.getStatus()))
+            .orElse(false);
+    if (blocked) {
       throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
     }
-
-    OffsetDateTime statusUpdatedAt = deployment.getStatusUpdatedAt();
-    boolean deploymentIsStale =
-        statusUpdatedAt != null
-            && !statusUpdatedAt
-                .plusMinutes(ACTIVE_DEPLOYMENT_UNLOCK_TIMEOUT_MINUTES)
-                .isAfter(OffsetDateTime.now());
-    if (!deploymentIsStale) {
-      throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
-    }
-
-    deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
-    heliosDeploymentRepository.save(deployment);
   }
 
   private boolean isActiveDeploymentStatus(HeliosDeployment.Status status) {

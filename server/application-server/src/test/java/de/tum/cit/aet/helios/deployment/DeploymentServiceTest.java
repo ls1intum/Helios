@@ -6,7 +6,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -30,7 +29,6 @@ import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.environment.PlaybookLocation;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
-import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
@@ -39,7 +37,6 @@ import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
-import de.tum.cit.aet.helios.workflow.Workflow;
 import de.tum.cit.aet.helios.workflow.WorkflowRun;
 import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import de.tum.cit.aet.helios.workflow.WorkflowService;
@@ -47,7 +44,6 @@ import java.io.IOException;
 import java.lang.reflect.Method;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.NoSuchElementException;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
@@ -79,7 +75,6 @@ public class DeploymentServiceTest {
   @Mock private BranchService branchService;
   @Mock private PullRequestRepository pullRequestRepository;
   @Mock private GitRepoRepository gitRepoRepository;
-  @Mock private HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   @Mock private WorkflowRunRepository workflowRunRepository;
   @Mock private AgentRepository agentRepository;
   @Mock private DeploymentApprovalRequestRepository approvalRequestRepository;
@@ -104,13 +99,10 @@ public class DeploymentServiceTest {
     environment = new Environment();
     environment.setId(1L);
     environment.setRepository(gitRepository);
-    // Historical GitHub fixtures: the tests of the (unreachable) GitHub paths still use them.
-    environment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
 
     heliosDeployment = new HeliosDeployment();
     heliosDeployment.setId(1L);
     heliosDeployment.setEnvironment(environment);
-    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
 
     deployment = new Deployment();
     deployment.setId(1L);
@@ -247,91 +239,9 @@ public class DeploymentServiceTest {
         exception.getMessage().contains("Insufficient permissions to deploy to this environment"));
   }
 
-  @Test
-  public void testDeployToEnvironmentWithoutWorkflow() {
-    final DeployRequest deployRequest = new DeployRequest(1L, "main", "sha");
-
-    when(environmentService.getEnvironmentTypeById(1L))
-        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
-    when(authService.hasRole(anyString())).thenReturn(true);
-    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
-
-    Exception exception =
-        assertThrows(
-            NoSuchElementException.class,
-            () -> {
-              deploymentService.deployToEnvironment(deployRequest);
-            });
-
-    assertTrue(exception.getMessage().contains("No deployment workflow found for environment"));
-  }
-
-  @Test
-  public void testDeployToEnvironment() throws Exception {
-    final DeployRequest deployRequest = new DeployRequest(1L, "feature/x", "sha");
-
-    Workflow wf = new Workflow();
-    wf.setId(1L);
-    wf.setFileNameWithExtension("deploy.yml");
-
-    environment.setDeploymentWorkflow(wf);
-    environment.setDeploymentWorkflowBranch("staging");
-
-    when(environmentService.getEnvironmentTypeById(1L))
-        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
-    when(authService.hasRole(anyString())).thenReturn(true);
-    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
-    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
-
-    deploymentService.deployToEnvironment(deployRequest);
-
-    ArgumentCaptor<HeliosDeployment> deploymentCaptor =
-        ArgumentCaptor.forClass(HeliosDeployment.class);
-    verify(heliosDeploymentRepository).saveAndFlush(deploymentCaptor.capture());
-    HeliosDeployment capturedDeployment = deploymentCaptor.getValue();
-    assertEquals("staging", capturedDeployment.getBranchName());
-    assertEquals("feature/x", capturedDeployment.getSourceBranchName());
-    verify(gitHubService)
-        .dispatchWorkflow(eq("owner/repo"), eq("deploy.yml"), eq("staging"), any());
-  }
-
-  @Test
-  public void testDeployToEnvironmentSavesWorkflowRunIdFromDispatchResponse() throws Exception {
-    final DeployRequest deployRequest = new DeployRequest(1L, "main", "sha");
-
-    Workflow wf = new Workflow();
-    wf.setId(1L);
-    wf.setFileNameWithExtension("deploy.yml");
-
-    environment.setDeploymentWorkflow(wf);
-
-    when(environmentService.getEnvironmentTypeById(1L))
-        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
-    when(authService.hasRole(anyString())).thenReturn(true);
-    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
-    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
-    when(heliosDeploymentRepository.save(any())).thenAnswer(a -> a.getArgument(0));
-    when(gitHubService.dispatchWorkflow(
-            org.mockito.ArgumentMatchers.eq("owner/repo"),
-            org.mockito.ArgumentMatchers.eq("deploy.yml"),
-            org.mockito.ArgumentMatchers.eq("main"),
-            any()))
-        .thenReturn(new WorkflowDispatchResult(123L, "https://api.github.com/runs/123", null));
-
-    deploymentService.deployToEnvironment(deployRequest);
-
-    ArgumentCaptor<HeliosDeployment> deploymentCaptor =
-        ArgumentCaptor.forClass(HeliosDeployment.class);
-    verify(heliosDeploymentRepository, times(2)).save(deploymentCaptor.capture());
-    assertEquals(Long.valueOf(123L), deploymentCaptor.getValue().getWorkflowRunId());
-  }
-
-  // ---- AGENT deployment method ----
-
   private static final String VALID_SHA = "0123456789abcdef0123456789abcdef01234567";
 
   private void arrangeAgentEnvironment(boolean withAgent) {
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(environmentService.getEnvironmentTypeById(1L))
         .thenReturn(Optional.of(Environment.Type.PRODUCTION));
     when(authService.hasRole(anyString())).thenReturn(true);
@@ -350,18 +260,20 @@ public class DeploymentServiceTest {
   }
 
   @Test
-  public void deploy_agentMethod_queuesWithoutDispatch() throws Exception {
+  public void deploy_queuesAnAgentDeploymentOfTheRequestedBranch() throws Exception {
     arrangeAgentEnvironment(true);
     when(environmentService.resolveReviewers(1L)).thenReturn(Optional.empty());
     when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
 
-    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", VALID_SHA));
+    deploymentService.deployToEnvironment(new DeployRequest(1L, "feature/x", VALID_SHA));
 
     ArgumentCaptor<HeliosDeployment> captor = ArgumentCaptor.forClass(HeliosDeployment.class);
     verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
     assertEquals(HeliosDeployment.Status.QUEUED, captor.getValue().getStatus());
     assertEquals(VALID_SHA, captor.getValue().getSha());
-    verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
+    assertEquals(Environment.DeploymentMethod.AGENT, captor.getValue().getDeploymentMethod());
+    assertEquals("feature/x", captor.getValue().getBranchName());
+    assertEquals("feature/x", captor.getValue().getSourceBranchName());
   }
 
   @Test
@@ -472,7 +384,6 @@ public class DeploymentServiceTest {
     ArgumentCaptor<HeliosDeployment> captor = ArgumentCaptor.forClass(HeliosDeployment.class);
     verify(heliosDeploymentRepository).saveAndFlush(captor.capture());
     assertEquals(HeliosDeployment.Status.WAITING, captor.getValue().getStatus());
-    verify(gitHubService, never()).dispatchWorkflow(any(), any(), any(), any());
   }
 
   @Test
@@ -562,24 +473,6 @@ public class DeploymentServiceTest {
   }
 
   @Test
-  public void deploy_githubMethod_stillDispatches() throws Exception {
-    Workflow wf = new Workflow();
-    wf.setId(1L);
-    wf.setFileNameWithExtension("deploy.yml");
-    environment.setDeploymentWorkflow(wf);
-    when(environmentService.getEnvironmentTypeById(1L))
-        .thenReturn(Optional.of(Environment.Type.PRODUCTION));
-    when(authService.hasRole(anyString())).thenReturn(true);
-    when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
-    when(heliosDeploymentRepository.saveAndFlush(any())).thenAnswer(a -> a.getArgument(0));
-
-    deploymentService.deployToEnvironment(new DeployRequest(1L, "main", "sha"));
-
-    verify(gitHubService).dispatchWorkflow(eq("owner/repo"), eq("deploy.yml"), eq("main"), any());
-    verify(agentRepository, never()).findByEnvironmentId(any());
-  }
-
-  @Test
   public void testCanDeployWithRoleAdmin() {
     when(authService.hasRole(anyString())).thenReturn(false);
     when(authService.hasRole("ROLE_ADMIN")).thenReturn(true);
@@ -656,7 +549,6 @@ public class DeploymentServiceTest {
 
   @Test
   public void deploy_agentMethod_withoutTum_isRefusedBeforeLocking() {
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(environmentService.getEnvironmentTypeById(1L))
         .thenReturn(Optional.of(Environment.Type.PRODUCTION));
     when(environmentRepository.findById(1L)).thenReturn(Optional.of(environment));
@@ -854,13 +746,13 @@ public class DeploymentServiceTest {
           IllegalAccessException,
           java.lang.reflect.InvocationTargetException {
     final Method canRedeployMethod =
-        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class, long.class);
+        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class);
     canRedeployMethod.setAccessible(true);
 
     when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
         .thenReturn(Optional.empty());
 
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
   }
 
   @Test
@@ -869,156 +761,61 @@ public class DeploymentServiceTest {
           IllegalAccessException,
           java.lang.reflect.InvocationTargetException {
     final Method canRedeployMethod =
-        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class, long.class);
+        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class);
     canRedeployMethod.setAccessible(true);
 
     heliosDeployment.setStatus(HeliosDeployment.Status.FAILED);
     when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
         .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
 
     heliosDeployment.setStatus(HeliosDeployment.Status.IO_ERROR);
     when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
         .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
 
     heliosDeployment.setStatus(HeliosDeployment.Status.UNKNOWN);
     when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
         .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
+
+    heliosDeployment.setStatus(HeliosDeployment.Status.CANCELLED);
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
+
+    heliosDeployment.setStatus(HeliosDeployment.Status.DEPLOYMENT_SUCCESS);
+    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment));
   }
 
   @Test
-  public void testCanNotRedeployWithPreviousDeploymentAndExpiredTimeout()
+  public void testCanNotRedeployWhileTheLatestDeploymentIsActive_regardlessOfItsAge()
       throws NoSuchMethodException,
           IllegalAccessException,
           java.lang.reflect.InvocationTargetException {
     final Method canRedeployMethod =
-        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class, long.class);
+        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class);
     canRedeployMethod.setAccessible(true);
-    heliosDeployment.setStatusUpdatedAt(OffsetDateTime.now().minusMinutes(1));
-
-    heliosDeployment.setStatus(HeliosDeployment.Status.IN_PROGRESS);
+    // GitHub deployments used to be aged out to UNKNOWN after 20 minutes; nothing is anymore.
+    heliosDeployment.setStatusUpdatedAt(OffsetDateTime.now().minusDays(1));
     when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
         .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 0L));
-    assertEquals(HeliosDeployment.Status.UNKNOWN, heliosDeployment.getStatus());
 
-    heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 0L));
-    assertEquals(HeliosDeployment.Status.UNKNOWN, heliosDeployment.getStatus());
-
-    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(heliosDeployment));
-    assertTrue((boolean) canRedeployMethod.invoke(deploymentService, environment, 0L));
-    assertEquals(HeliosDeployment.Status.UNKNOWN, heliosDeployment.getStatus());
-
-    verify(heliosDeploymentRepository, times(3)).save(heliosDeployment);
-  }
-
-  @Test
-  public void testCanNotRedeployWithPreviousDeploymentAndNotExpiredTimeout()
-      throws NoSuchMethodException,
-          IllegalAccessException,
-          java.lang.reflect.InvocationTargetException {
-    final Method canRedeployMethod =
-        DeploymentService.class.getDeclaredMethod("canRedeploy", Environment.class, long.class);
-    canRedeployMethod.setAccessible(true);
-    heliosDeployment.setStatusUpdatedAt(OffsetDateTime.now().minusMinutes(1));
-
-    heliosDeployment.setStatus(HeliosDeployment.Status.IN_PROGRESS);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(heliosDeployment));
-    assertFalse((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
-
-    heliosDeployment.setStatus(HeliosDeployment.Status.WAITING);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(heliosDeployment));
-    assertFalse((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
-
-    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(heliosDeployment));
-    assertFalse((boolean) canRedeployMethod.invoke(deploymentService, environment, 10L));
-  }
-
-  @Test
-  public void testCancelDeploymentMarksHeliosDeploymentCancelled() throws Exception {
-    heliosDeployment.setWorkflowRunId(123L);
-
-    when(gitRepoRepository.findById(1L)).thenReturn(Optional.of(gitRepository));
-    when(heliosDeploymentRepository.findByWorkflowRunId(123L))
-        .thenReturn(Optional.of(heliosDeployment));
-
-    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null));
-
-    assertEquals("Workflow cancellation request sent successfully", result);
-    assertEquals(HeliosDeployment.Status.CANCELLED, heliosDeployment.getStatus());
-    verify(gitHubService).cancelWorkflowRun("owner/repo", 123L);
-    verify(heliosDeploymentRepository).save(heliosDeployment);
-  }
-
-  @Test
-  public void testCancelDeploymentSynchronizesTerminalStateWhenGitHubRunAlreadyCompleted()
-      throws Exception {
-    when(gitRepoRepository.findById(1L)).thenReturn(Optional.of(gitRepository));
-    org.mockito.Mockito.doThrow(new IOException("Cannot cancel a workflow run that is completed."))
-        .when(gitHubService)
-        .cancelWorkflowRun("owner/repo", 123L);
-    when(heliosDeploymentWorkflowRunSyncService.synchronizeTerminalStateFromWorkflowRun(
-            eq("owner/repo"), eq(123L)))
-        .thenReturn(true);
-
-    String result = deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null));
-
-    assertEquals("Workflow run already completed; deployment status synchronized from GitHub",
-        result);
-  }
-
-  @Test
-  public void testCancelDeploymentReturnsGithubErrorWhenSynchronizationCannotRecover()
-      throws Exception {
-    when(gitRepoRepository.findById(1L)).thenReturn(Optional.of(gitRepository));
-    org.mockito.Mockito.doThrow(new IOException("Cannot cancel a workflow run that is completed."))
-        .when(gitHubService)
-        .cancelWorkflowRun("owner/repo", 123L);
-    when(heliosDeploymentWorkflowRunSyncService.synchronizeTerminalStateFromWorkflowRun(
-            eq("owner/repo"), eq(123L)))
-        .thenReturn(false);
-
-    DeploymentException exception =
-        assertThrows(
-            DeploymentException.class,
-            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null)));
-
-    assertEquals("Cannot cancel a workflow run that is completed.", exception.getMessage());
-  }
-
-  @Test
-  public void testCancelDeploymentReturnsGithubErrorWithoutSyncForOtherFailures()
-      throws Exception {
-    when(gitRepoRepository.findById(1L)).thenReturn(Optional.of(gitRepository));
-    org.mockito.Mockito.doThrow(new IOException("GitHub rate limit exceeded"))
-        .when(gitHubService)
-        .cancelWorkflowRun("owner/repo", 123L);
-
-    DeploymentException exception =
-        assertThrows(
-            DeploymentException.class,
-            () -> deploymentService.cancelDeployment(new CancelDeploymentRequest(123L, null)));
-
-    assertEquals("GitHub rate limit exceeded", exception.getMessage());
-    verify(heliosDeploymentWorkflowRunSyncService, never())
-        .synchronizeTerminalStateFromWorkflowRun(anyString(), any());
+    for (Environment.DeploymentMethod method : Environment.DeploymentMethod.values()) {
+      heliosDeployment.setDeploymentMethod(method);
+      for (HeliosDeployment.Status status :
+          List.of(
+              HeliosDeployment.Status.IN_PROGRESS,
+              HeliosDeployment.Status.WAITING,
+              HeliosDeployment.Status.QUEUED)) {
+        heliosDeployment.setStatus(status);
+        assertFalse((boolean) canRedeployMethod.invoke(deploymentService, environment));
+        assertEquals(status, heliosDeployment.getStatus());
+      }
+    }
+    verify(heliosDeploymentRepository, never()).save(any());
   }
 
   private void givenAgentDeployment(HeliosDeployment.Status status) {
     environment.setType(Environment.Type.TEST);
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
-    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(status);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -1091,26 +888,8 @@ public class DeploymentServiceTest {
   }
 
   @Test
-  public void cancel_githubMarkedDeploymentInAgentEnvironment_returns409() {
-    // created before the environment switched to the agent method
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
-    heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
-    when(heliosDeploymentRepository.findByIdForUpdate(1L))
-        .thenReturn(Optional.of(heliosDeployment));
-
-    ResponseStatusException e =
-        assertThrows(
-            ResponseStatusException.class, () -> deploymentService.cancelAgentDeployment(1L));
-
-    assertEquals(HttpStatus.CONFLICT, e.getStatusCode());
-    assertEquals(HeliosDeployment.Status.QUEUED, heliosDeployment.getStatus());
-  }
-
-  @Test
   public void cancel_withoutDeployPermission_isRefused() {
     environment.setType(Environment.Type.PRODUCTION);
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
-    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -1139,6 +918,8 @@ public class DeploymentServiceTest {
   @Test
   public void cancel_githubDeployment_returns409() {
     environment.setType(Environment.Type.TEST);
+    // started through GitHub before 2.0.0
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     heliosDeployment.setStatus(HeliosDeployment.Status.QUEUED);
     when(heliosDeploymentRepository.findByIdForUpdate(1L))
         .thenReturn(Optional.of(heliosDeployment));
@@ -1153,14 +934,12 @@ public class DeploymentServiceTest {
   }
 
   @Test
-  public void cancel_requestWithBothIds_isRejected() {
+  public void cancel_requestWithoutDeploymentId_isRejected() {
     var validator =
         jakarta.validation.Validation.buildDefaultValidatorFactory().getValidator();
 
-    assertFalse(validator.validate(new CancelDeploymentRequest(1L, 2L)).isEmpty());
-    assertFalse(validator.validate(new CancelDeploymentRequest(null, null)).isEmpty());
-    assertTrue(validator.validate(new CancelDeploymentRequest(1L, null)).isEmpty());
-    assertTrue(validator.validate(new CancelDeploymentRequest(null, 2L)).isEmpty());
+    assertFalse(validator.validate(new CancelDeploymentRequest(null)).isEmpty());
+    assertTrue(validator.validate(new CancelDeploymentRequest(2L)).isEmpty());
   }
 
   private DeploymentLogChunk chunk(int seq, String text) {
@@ -1172,8 +951,6 @@ public class DeploymentServiceTest {
 
   @Test
   public void log_returnsChunksInOrder() {
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
-    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(List.of(chunk(0, "first"), chunk(1, "second")));
@@ -1186,8 +963,6 @@ public class DeploymentServiceTest {
 
   @Test
   public void log_reportsTruncationWhenMarkerPresent() {
-    environment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
-    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
     when(logChunkRepository.findByDeploymentIdOrderBySeq(1L))
         .thenReturn(
@@ -1211,7 +986,7 @@ public class DeploymentServiceTest {
 
   @Test
   public void log_ofGithubDeployment_returns404() {
-    environment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     when(heliosDeploymentRepository.findById(1L)).thenReturn(Optional.of(heliosDeployment));
 
     ResponseStatusException e =

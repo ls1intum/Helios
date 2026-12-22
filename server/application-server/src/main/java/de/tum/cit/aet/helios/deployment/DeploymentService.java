@@ -18,7 +18,6 @@ import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.environment.PlaybookLocation;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
-import de.tum.cit.aet.helios.github.WorkflowDispatchResult;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentLogChunk;
@@ -29,16 +28,12 @@ import de.tum.cit.aet.helios.permissions.TumIdentityPolicy;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.pullrequest.PullRequestRepository;
 import de.tum.cit.aet.helios.user.UserRepository;
-import de.tum.cit.aet.helios.workflow.Workflow;
 import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -60,9 +55,6 @@ public class DeploymentService {
 
   private static final Pattern COMMIT_SHA_PATTERN = Pattern.compile("^[0-9a-f]{40}$");
 
-  private static final String COMPLETED_WORKFLOW_RUN_CANCELLATION_MESSAGE =
-      "cannot cancel a workflow run that is completed";
-
   private final DeploymentRepository deploymentRepository;
   private final GitHubService gitHubService;
   private final EnvironmentService environmentService;
@@ -72,7 +64,6 @@ public class DeploymentService {
   private final EnvironmentRepository environmentRepository;
   private final PullRequestRepository pullRequestRepository;
   private final GitRepoRepository gitRepoRepository;
-  private final HeliosDeploymentWorkflowRunSyncService heliosDeploymentWorkflowRunSyncService;
   private final WorkflowRunRepository workflowRunRepository;
   private final AgentRepository agentRepository;
   private final DeploymentApprovalRequestRepository approvalRequestRepository;
@@ -134,58 +125,15 @@ public class DeploymentService {
     validateDeployRequest(deployRequest);
     final Environment environment =
         loadEnvironmentWithDeployPermission(deployRequest.environmentId());
-    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
-      // Refuse before locking so a rejected request never leaves the environment locked.
-      final AgentDeployPlan plan = validateAgentDeployRequest(environment, deployRequest);
-      withEnvironmentRowLock(
-          environment.getId(),
-          () -> {
-            queueAgentDeployment(lockEnvironment(environment), deployRequest, plan);
-            return null;
-          });
-      return;
-    }
-    // Set the PR associated with the deployment
-    Optional<PullRequest> optionalPullRequest =
-        pullRequestRepository.findOpenPrByBranchNameOrSha(
-            RepositoryContext.getRepositoryId(),
-            deployRequest.branchName(),
-            deployRequest.commitSha());
-
-    GitHubDeployStart start =
-        withEnvironmentRowLock(
-            environment.getId(),
-            () -> {
-              Environment target = lockEnvironment(environment);
-              Workflow deploymentWorkflow = target.getDeploymentWorkflow();
-              if (deploymentWorkflow == null) {
-                throw new NoSuchElementException(
-                    "No deployment workflow found for environment " + target.getName());
-              }
-              return new GitHubDeployStart(
-                  target,
-                  deploymentWorkflow,
-                  createHeliosDeployment(
-                      target,
-                      deployRequest,
-                      optionalPullRequest,
-                      HeliosDeployment.Status.WAITING,
-                      null));
-            });
-    Map<String, Object> workflowParams = createWorkflowParams(deployRequest, start.environment());
-
-    // Outside the transaction: the row lock is not held during the call to GitHub.
-    dispatchWorkflow(
-        start.environment(),
-        start.workflow(),
-        deployRequest,
-        workflowParams,
-        start.deployment());
+    // Refuse before locking so a rejected request never leaves the environment locked.
+    final AgentDeployPlan plan = validateAgentDeployRequest(environment, deployRequest);
+    withEnvironmentRowLock(
+        environment.getId(),
+        () -> {
+          queueAgentDeployment(lockEnvironment(environment), deployRequest, plan);
+          return null;
+        });
   }
-
-  /** What the locked part of a GitHub deploy hands to the workflow dispatch. */
-  private record GitHubDeployStart(
-      Environment environment, Workflow workflow, HeliosDeployment deployment) {}
 
   /**
    * Runs {@code create} in a transaction holding the environment's row lock, so deployments to the
@@ -333,7 +281,7 @@ public class DeploymentService {
               .orElseThrow(() -> new DeploymentException("Environment was already locked"));
     }
 
-    if (!canRedeploy(environment, 20)) {
+    if (!canRedeploy(environment)) {
       throw new DeploymentException("Deployment is still in progress, please wait.");
     }
 
@@ -350,35 +298,20 @@ public class DeploymentService {
     heliosDeployment.setEnvironment(environment);
     heliosDeployment.setUser(authService.getUserId());
     heliosDeployment.setStatus(initialStatus);
-    heliosDeployment.setDeploymentMethod(environment.getDeploymentMethod());
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
     if (playbook != null) {
       // Snapshot: a later change of the override or project default leaves this job unchanged.
       heliosDeployment.setPlaybookRepository(playbook.repository());
       heliosDeployment.setPlaybookBranch(playbook.branch());
       heliosDeployment.setPlaybookPath(playbook.path());
     }
-    // An agent deployment runs no workflow, so it records the requested branch.
-    heliosDeployment.setBranchName(
-        environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT
-            ? deployRequest.branchName()
-            : this.getDeploymentWorkflowBranch(environment, deployRequest));
+    // A Helios Runner deployment runs no workflow, so it records the requested branch.
+    heliosDeployment.setBranchName(deployRequest.branchName());
     heliosDeployment.setSourceBranchName(deployRequest.branchName());
     heliosDeployment.setSha(deployRequest.commitSha());
     heliosDeployment.setCreator(authService.getUserFromGithubId());
     heliosDeployment.setPullRequest(optionalPullRequest.orElse(null));
     return heliosDeploymentRepository.saveAndFlush(heliosDeployment);
-  }
-
-  private Map<String, Object> createWorkflowParams(
-      DeployRequest deployRequest, Environment environment) {
-    Map<String, Object> workflowParams = new HashMap<>();
-
-    workflowParams.put("branch_name", deployRequest.branchName());
-    workflowParams.put("environment_name", environment.getName());
-    workflowParams.put("commit_sha", deployRequest.commitSha());
-    workflowParams.put("triggered_by", authService.getPreferredUsername());
-
-    return workflowParams;
   }
 
   /**
@@ -407,92 +340,26 @@ public class DeploymentService {
     return false;
   }
 
-  private String getDeploymentWorkflowBranch(Environment environment, DeployRequest deployRequest) {
-    String workflowBranch = environment.getDeploymentWorkflowBranch();
-    if (workflowBranch == null || workflowBranch.trim().isEmpty()) {
-      workflowBranch = deployRequest.branchName();
-    }
-    return workflowBranch;
-  }
-
-  private void dispatchWorkflow(
-      Environment environment,
-      Workflow deploymentWorkflow,
-      DeployRequest deployRequest,
-      Map<String, Object> workflowParams,
-      HeliosDeployment heliosDeployment) {
-    heliosDeployment.setWorkflowParams(workflowParams);
-    heliosDeploymentRepository.save(heliosDeployment);
-
-    try {
-      WorkflowDispatchResult dispatchResult =
-          this.gitHubService.dispatchWorkflow(
-              environment.getRepository().getNameWithOwner(),
-              deploymentWorkflow.getFileNameWithExtension(),
-              this.getDeploymentWorkflowBranch(environment, deployRequest),
-              workflowParams);
-
-      if (dispatchResult != null && dispatchResult.workflowRunId() != null) {
-        heliosDeployment.setWorkflowRunId(dispatchResult.workflowRunId());
-        heliosDeployment.setWorkflowRunHtmlUrl(dispatchResult.htmlUrl());
-        heliosDeploymentRepository.save(heliosDeployment);
-      }
-
-      this.environmentService.markStatusAsChanged(environment);
-    } catch (IOException e) {
-      heliosDeployment.setStatus(HeliosDeployment.Status.IO_ERROR);
-      heliosDeploymentRepository.save(heliosDeployment);
-
-      // Pass through the detailed GitHub error message
-      throw new DeploymentException(e.getMessage(), e);
-    }
-  }
-
-  // TODO: Move this to a more appropriate location
   //  since we have the same code in two places
   //  below method (DeploymentService) & canUnlock method in EnvironmentService
-  private boolean canRedeploy(Environment environment, long timeoutMinutes) {
-    // Fetch the most recent deployment for the environment
-    Optional<HeliosDeployment> latestDeployment =
-        heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment);
+  private boolean canRedeploy(Environment environment) {
+    // Only the most recent deployment of the environment can still be running.
+    return heliosDeploymentRepository
+        .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+        .map(deployment -> !isBlocking(deployment))
+        .orElse(true);
+  }
 
-    if (latestDeployment.isEmpty()) {
-      // No prior deployments, safe to deploy
-      return true;
-    }
-
-    HeliosDeployment deployment = latestDeployment.get();
-
-    // Allow redeployment if the previous deployment failed
-    if (deployment.getStatus() == HeliosDeployment.Status.FAILED
-        || deployment.getStatus() == HeliosDeployment.Status.IO_ERROR
-        || deployment.getStatus() == HeliosDeployment.Status.UNKNOWN
-        || deployment.getStatus() == HeliosDeployment.Status.CANCELLED) {
-      return true;
-    }
-
-    // Agent jobs end only by the agent's report or the agent silence timeout: a live, queued or
-    // awaiting-approval job always blocks and is never flipped to UNKNOWN here. The deployment's
-    // own marker decides, not the environment's current method.
-    if (deployment.isAgentDeployment()) {
-      return deployment.getStatus() != HeliosDeployment.Status.IN_PROGRESS
-          && deployment.getStatus() != HeliosDeployment.Status.WAITING
-          && deployment.getStatus() != HeliosDeployment.Status.QUEUED;
-    }
-
-    // Check if timeout has elapsed
-    if (deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS
+  /**
+   * Whether a deployment still blocks a new one. Helios Runner jobs end only by the agent's report
+   * or the agent silence timeout, so a live, queued or awaiting-approval job always blocks.
+   * Deployments started through GitHub before 2.0.0 that were still active at the upgrade were
+   * marked UNKNOWN by the migration and no longer block.
+   */
+  private static boolean isBlocking(HeliosDeployment deployment) {
+    return deployment.getStatus() == HeliosDeployment.Status.IN_PROGRESS
         || deployment.getStatus() == HeliosDeployment.Status.WAITING
-        || deployment.getStatus() == HeliosDeployment.Status.QUEUED) {
-      OffsetDateTime now = OffsetDateTime.now();
-      if (deployment.getStatusUpdatedAt().plusMinutes(timeoutMinutes).isAfter(now)) {
-        return false;
-      }
-
-      deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
-      heliosDeploymentRepository.save(deployment);
-    }
-    return true;
+        || deployment.getStatus() == HeliosDeployment.Status.QUEUED;
   }
 
   /**
@@ -644,54 +511,13 @@ public class DeploymentService {
   }
 
   /**
-   * Cancels an ongoing deployment by stopping its associated GitHub workflow run.
-   *
-   * @param cancelRequest The request containing the workflow run ID to cancel
-   * @return Basic success message
-   * @throws DeploymentException if the deployment cannot be canceled
-   */
-  public String cancelDeployment(CancelDeploymentRequest cancelRequest) {
-    Long workflowRunId = cancelRequest.workflowRunId();
-
-    try {
-      // We need to find a GitHub repository where we have permission to make API calls
-      // Use the current repository context if available
-      Long repositoryId = RepositoryContext.getRepositoryId();
-      GitRepository repository =
-          gitRepoRepository
-              .findById(repositoryId)
-              .orElseThrow(() -> new DeploymentException("Repository not found in context"));
-
-      String repoNameWithOwner = repository.getNameWithOwner();
-
-      // Call GitHub to cancel the workflow
-      gitHubService.cancelWorkflowRun(repoNameWithOwner, workflowRunId);
-
-      // Immediately mark the HeliosDeployment as cancelled so the UI disables the cancel button
-      // right away, without waiting for the webhook to arrive.
-      heliosDeploymentRepository.findByWorkflowRunId(workflowRunId)
-          .ifPresent(heliosDeployment -> {
-            heliosDeployment.setStatus(HeliosDeployment.Status.CANCELLED);
-            heliosDeploymentRepository.save(heliosDeployment);
-          });
-
-      return "Workflow cancellation request sent successfully";
-    } catch (IOException e) {
-      if (isCompletedWorkflowRunCancellationError(e)
-          && syncTerminalWorkflowRunStateAfterFailedCancellation(workflowRunId)) {
-        return "Workflow run already completed; deployment status synchronized from GitHub";
-      }
-      throw new DeploymentException(e.getMessage(), e);
-    }
-  }
-
-  /**
-   * Cancels an agent deployment. Agents claim only QUEUED rows, so QUEUED and WAITING deployments
-   * are cancelled right here; an IN_PROGRESS one is flagged and the agent reports CANCELLED when
-   * it notices. As on the GitHub path, the environment lock is left as it is.
+   * Cancels a Helios Runner deployment. Agents claim only QUEUED rows, so QUEUED and WAITING
+   * deployments are cancelled right here; an IN_PROGRESS one is flagged and the agent reports
+   * CANCELLED when it notices. The environment lock is left as it is.
    *
    * @throws ResponseStatusException 404 for a deployment of another repository, 409 when the
-   *     deployment is not an agent deployment or already reached a terminal state
+   *     deployment is not a Helios Runner deployment (one started through GitHub before 2.0.0) or
+   *     already reached a terminal state
    */
   @Transactional
   public void cancelAgentDeployment(Long heliosDeploymentId) {
@@ -730,8 +556,7 @@ public class DeploymentService {
     OffsetDateTime now = OffsetDateTime.now();
     for (DeploymentApprovalRequest row :
         approvalRequestRepository.findByHeliosDeployment(deployment)) {
-      if (row.getState() == DeploymentApprovalRequest.State.PENDING
-          || row.getState() == DeploymentApprovalRequest.State.FAILED_AT_GITHUB) {
+      if (row.getState() == DeploymentApprovalRequest.State.PENDING) {
         row.setState(DeploymentApprovalRequest.State.EXPIRED);
         row.setRespondedAt(now);
         row.setFailureReason("The deployment was cancelled.");
@@ -762,37 +587,6 @@ public class DeploymentService {
         chunks.stream().anyMatch(c -> AgentJobService.TRUNCATION_MARKER.equals(c.getText()));
     return new DeploymentLogResponse(
         chunks.stream().map(DeploymentLogChunk::getText).toList(), truncated);
-  }
-
-  private boolean isCompletedWorkflowRunCancellationError(IOException exception) {
-    String message = exception.getMessage();
-    if (message == null) {
-      return false;
-    }
-
-    String normalizedMessage = message.toLowerCase(Locale.ROOT);
-    return normalizedMessage.contains(COMPLETED_WORKFLOW_RUN_CANCELLATION_MESSAGE);
-  }
-
-  private boolean syncTerminalWorkflowRunStateAfterFailedCancellation(Long workflowRunId) {
-    Long repositoryId = RepositoryContext.getRepositoryId();
-    return gitRepoRepository
-        .findById(repositoryId)
-        .map(GitRepository::getNameWithOwner)
-        .map(repositoryNameWithOwner -> {
-          try {
-            return heliosDeploymentWorkflowRunSyncService.synchronizeTerminalStateFromWorkflowRun(
-                repositoryNameWithOwner, workflowRunId);
-          } catch (IOException syncException) {
-            log.warn(
-                "Failed to synchronize deployment state for workflow run {} after cancellation"
-                    + " failed: {}",
-                workflowRunId,
-                syncException.getMessage());
-            return false;
-          }
-        })
-        .orElse(false);
   }
 
   /**

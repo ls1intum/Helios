@@ -117,26 +117,6 @@ public class DeploymentControllerTest {
   }
 
   @Test
-  void testCancelDeployment() throws Exception {
-    CancelDeploymentRequest cancelRequest = new CancelDeploymentRequest(123L, null);
-    when(deploymentService.cancelDeployment(cancelRequest))
-        .thenReturn("Deployment cancelled successfully");
-
-    String response =
-        mockMvc
-            .perform(
-                post("/api/deployments/cancel")
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .content(objectMapper.writeValueAsString(cancelRequest)))
-            .andExpect(MockMvcResultMatchers.status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-
-    assertEquals("Deployment cancelled successfully", response);
-  }
-
-  @Test
   void testGetActivityHistoryByEnvironment() throws Exception {
     List<ActivityHistoryDto> history = List.of(sampleActivity);
     when(deploymentService.getActivityHistoryByEnvironmentId(1L)).thenReturn(history);
@@ -231,17 +211,19 @@ public class DeploymentControllerTest {
   }
 
   @Test
-  void cancel_requestWithBothIds_isRejected() throws Exception {
+  void cancel_byWorkflowRunIdOnly_isRejected() throws Exception {
+    // GitHub workflow runs are no longer cancelled through this endpoint.
     mockMvc
         .perform(
             post("/api/deployments/cancel")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"workflowRunId\":1,\"heliosDeploymentId\":2}"))
+                .content("{\"workflowRunId\":1}"))
         .andExpect(MockMvcResultMatchers.status().isBadRequest());
+    org.mockito.Mockito.verifyNoInteractions(deploymentService);
   }
 
   @Test
-  void cancel_agentDeployment_isRoutedToAgentCancel() throws Exception {
+  void cancel_isRoutedToAgentCancel() throws Exception {
     mockMvc
         .perform(
             post("/api/deployments/cancel")

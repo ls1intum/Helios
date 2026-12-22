@@ -15,7 +15,6 @@ public class GitHubWorkflowJobMessageHandler
     extends JacksonMessageHandler<GitHubWorkflowJobPayload> {
 
   private final GitHubService gitHubService;
-  private final GitHubWorkflowJobTimingService gitHubWorkflowJobTimingService;
   private final GitHubWorkflowJobSyncService gitHubWorkflowJobSyncService;
 
   @Override
@@ -47,7 +46,6 @@ public class GitHubWorkflowJobMessageHandler
       return;
     }
 
-    gitHubWorkflowJobTimingService.persistDurations(payload);
     gitHubWorkflowJobSyncService.syncFromPayload(payload);
   }
 }

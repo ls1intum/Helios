@@ -2268,12 +2268,11 @@ components:
     CancelDeploymentRequest:
       type: object
       properties:
-        workflowRunId:
-          type: integer
-          format: int64
         heliosDeploymentId:
           type: integer
           format: int64
+      required:
+      - heliosDeploymentId
     CreateAgentRequest:
       type: object
       properties:

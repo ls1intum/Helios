@@ -3,10 +3,7 @@ package de.tum.cit.aet.helios.deployment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.is;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -23,11 +20,7 @@ import de.tum.cit.aet.helios.environment.EnvironmentRepository;
 import de.tum.cit.aet.helios.environment.EnvironmentService;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.user.UserRepository;
-import de.tum.cit.aet.helios.workflow.github.GitHubWorkflowRunSyncService;
-import java.net.URI;
-import java.net.URL;
 import java.time.OffsetDateTime;
-import java.util.Date;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -37,8 +30,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.kohsuke.github.GHRepository;
-import org.kohsuke.github.GHWorkflowRun;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -53,16 +44,13 @@ class AgentDeployIT extends HeliosIntegrationTest {
   private static final long USER_ID = 77L;
   private static final long AGENT_ENV = 11L;
   private static final long NO_AGENT_ENV = 12L;
-  private static final long GITHUB_ENV = 13L;
   private static final String SHA = "0123456789abcdef0123456789abcdef01234567";
 
   @Autowired private AgentService agentService;
   @Autowired private DeploymentService deploymentService;
-  @Autowired private OrphanHeliosDeploymentRecoveryService recoveryService;
   @Autowired private UserRepository userRepository;
   @Autowired private EnvironmentRepository environmentRepository;
   @Autowired private EnvironmentService environmentService;
-  @Autowired private GitHubWorkflowRunSyncService workflowRunSyncService;
   @Autowired private ObjectMapper objectMapper;
   @Autowired private TransactionTemplate transactionTemplate;
   @MockitoBean private AuthService authService;
@@ -89,7 +77,6 @@ class AgentDeployIT extends HeliosIntegrationTest {
         USER_ID);
     insertEnv(AGENT_ENV, "agent-env", "AGENT");
     insertEnv(NO_AGENT_ENV, "no-agent-env", "AGENT");
-    insertEnv(GITHUB_ENV, "github-env", "GITHUB");
     jdbc.update(
         "INSERT INTO repository_settings (repository_id, playbook_repository, playbook_branch, "
             + "playbook_path) VALUES (?, 'ls1intum/artemis-ansible', 'main', 'default.yml')",
@@ -148,7 +135,6 @@ class AgentDeployIT extends HeliosIntegrationTest {
     deploy(AGENT_ENV, SHA);
     long id = onlyDeploymentId(AGENT_ENV);
     assertThat(statusOf(id)).isEqualTo("QUEUED");
-    verify(gitHubService, never()).dispatchWorkflow(anyString(), anyString(), anyString(), any());
 
     mockMvc
         .perform(post("/api/agent/poll").header("Authorization", "Bearer " + agentToken))
@@ -250,18 +236,6 @@ class AgentDeployIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void sweeper_ignoresAgentMethodDeployments() {
-    OffsetDateTime old = OffsetDateTime.now().minusHours(3);
-    final long agentQueued = insertStale(AGENT_ENV, "QUEUED", old);
-    final long agentWaiting = insertStale(AGENT_ENV, "WAITING", old);
-    final long githubWaiting = insertStale(GITHUB_ENV, "WAITING", old);
-    recoveryService.markStuckOrphanHeliosDeploymentsAsFailure();
-
-    assertThat(List.of(statusOf(agentQueued), statusOf(agentWaiting), statusOf(githubWaiting)))
-        .containsExactly("QUEUED", "WAITING", "FAILED");
-  }
-
-  @Test
   void staleAgentJobs_blockNewDeploys_andAreNeverModified() {
     OffsetDateTime stale = OffsetDateTime.now().minusHours(3);
     for (String status : List.of("QUEUED", "WAITING", "IN_PROGRESS")) {
@@ -282,18 +256,6 @@ class AgentDeployIT extends HeliosIntegrationTest {
           .isInstanceOf(DeploymentException.class);
       assertThat(statusOf(id)).isEqualTo(status);
     }
-  }
-
-  @Test
-  void staleGithubJob_isStillAgedOutToUnknown() {
-    long id = insertStale(GITHUB_ENV, "WAITING", OffsetDateTime.now().minusHours(3));
-    Environment env = environmentRepository.findById(GITHUB_ENV).orElseThrow();
-
-    Boolean canRedeploy =
-        ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", env, 20L);
-
-    assertThat(canRedeploy).isTrue();
-    assertThat(statusOf(id)).isEqualTo("UNKNOWN");
   }
 
   /** A deployment marked with the environment's current method. */
@@ -339,50 +301,22 @@ class AgentDeployIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void sweeperAndRedeployGuard_followTheRowMarker_notTheEnvironmentsCurrentMethod() {
-    OffsetDateTime old = OffsetDateTime.now().minusHours(3);
-    // left over from before each environment switched its method
-    final long githubRowInAgentEnv = insertStale(AGENT_ENV, "WAITING", old, "GITHUB");
-    final long agentRowInGithubEnv = insertStale(GITHUB_ENV, "IN_PROGRESS", old, "AGENT");
-
-    recoveryService.markStuckOrphanHeliosDeploymentsAsFailure();
-
-    assertThat(statusOf(githubRowInAgentEnv)).isEqualTo("FAILED");
-    assertThat(statusOf(agentRowInGithubEnv)).isEqualTo("IN_PROGRESS");
-    Environment githubEnv = environmentRepository.findById(GITHUB_ENV).orElseThrow();
-    Boolean canRedeploy =
-        ReflectionTestUtils.invokeMethod(deploymentService, "canRedeploy", githubEnv, 20L);
-    assertThat(canRedeploy).isFalse();
-    assertThat(statusOf(agentRowInGithubEnv)).isEqualTo("IN_PROGRESS");
-  }
-
-  @Test
-  void workflowRunOnTheSameBranch_doesNotTouchAnAgentRow() {
-    jdbc.update(
-        "INSERT INTO workflow (id, repository_id, state, label, name) "
-            + "VALUES (51, ?, 'ACTIVE', 'NONE', 'Deploy')",
-        REPO);
-    jdbc.update("UPDATE environment SET deployment_workflow_id = 51 WHERE id = ?", GITHUB_ENV);
-    final long githubRow =
-        insertStale(GITHUB_ENV, "WAITING", OffsetDateTime.now().minusMinutes(10));
-    final long agentRow =
-        insertStale(AGENT_ENV, "DEPLOYMENT_SUCCESS", OffsetDateTime.now().minusMinutes(5));
+  void githubDeploymentMarkedUnknownByTheUpgrade_blocksNeitherDeployNorUnlock() {
+    // V64 marks a GitHub deployment that was still active at the upgrade UNKNOWN.
+    insertStale(AGENT_ENV, "UNKNOWN", OffsetDateTime.now().minusMinutes(1), "GITHUB");
+    Environment env = environmentRepository.findById(AGENT_ENV).orElseThrow();
 
     ReflectionTestUtils.invokeMethod(
-        workflowRunSyncService, "processRunForHeliosDeployment", queuedDeployRun(9_100L, 51L));
+        environmentService, "validateNoBlockingActiveDeployment", env);
+    deploy(AGENT_ENV, SHA);
 
-    assertThat(statusOf(agentRow)).isEqualTo("DEPLOYMENT_SUCCESS");
     assertThat(
             jdbc.queryForObject(
-                "SELECT workflow_run_id FROM helios_deployment WHERE id = ?", Long.class, agentRow))
-        .isNull();
-    assertThat(statusOf(githubRow)).isEqualTo("QUEUED");
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT workflow_run_id FROM helios_deployment WHERE id = ?",
-                Long.class,
-                githubRow))
-        .isEqualTo(9_100L);
+                "SELECT status FROM helios_deployment WHERE environment_id = ? "
+                    + "AND deployment_method = 'AGENT'",
+                String.class,
+                AGENT_ENV))
+        .isEqualTo("QUEUED");
   }
 
   @Test
@@ -448,70 +382,5 @@ class AgentDeployIT extends HeliosIntegrationTest {
     } finally {
       RepositoryContext.clear();
     }
-  }
-
-  /**
-   * A queued run of the deployment workflow on branch main. Subclassed instead of mocked because
-   * {@code getId()} is a bridge-method-injected accessor that Mockito cannot stub.
-   */
-  private static GHWorkflowRun queuedDeployRun(long runId, long workflowId) {
-    Date now = new Date();
-    GHRepository repository =
-        new GHRepository() {
-          @Override
-          public long getId() {
-            return REPO;
-          }
-        };
-    return new GHWorkflowRun() {
-      @Override
-      public long getId() {
-        return runId;
-      }
-
-      @Override
-      public GHRepository getRepository() {
-        return repository;
-      }
-
-      @Override
-      public long getWorkflowId() {
-        return workflowId;
-      }
-
-      @Override
-      public String getHeadBranch() {
-        return "main";
-      }
-
-      @Override
-      public Date getRunStartedAt() {
-        return now;
-      }
-
-      @Override
-      public Date getUpdatedAt() {
-        return now;
-      }
-
-      @Override
-      public Status getStatus() {
-        return Status.QUEUED;
-      }
-
-      @Override
-      public Conclusion getConclusion() {
-        return null;
-      }
-
-      @Override
-      public URL getHtmlUrl() {
-        try {
-          return URI.create("https://github.com/ls1intum/repo/actions/runs/" + runId).toURL();
-        } catch (java.net.MalformedURLException e) {
-          throw new IllegalStateException(e);
-        }
-      }
-    };
   }
 }

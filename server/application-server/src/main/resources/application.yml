@@ -94,9 +94,6 @@ reconciliation:
         cron: "${RECONCILIATION_DEPLOYMENTS_CRON:0 */15 * * * *}"
     workflow-runs:
         cron: "${RECONCILIATION_WORKFLOW_RUNS_CRON:0 7/15 * * * *}"
-recovery:
-    orphan-helios-deployments:
-        cron: "0 0 * * * *"
 
 helios:
     # Canonical, always-visible pipeline nodes. Each node is rendered for every branch/PR (PENDING
