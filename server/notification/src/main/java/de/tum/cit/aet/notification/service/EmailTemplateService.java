@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
+import org.springframework.web.util.HtmlUtils;
 
 /** Service for loading and processing email templates with dynamic content. */
 @Service
@@ -64,21 +65,24 @@ public class EmailTemplateService {
   /**
    * Add URL-encoded versions of parameters that need to be used in URLs.
    *
+   * <p>The application server HTML-escapes free-text values such as the branch name, because they
+   * are written into the HTML unescaped. The link needs the real branch name, so the value is
+   * unescaped first and then encoded as one path segment of the Helios branch route ('/' becomes
+   * %2F, a space becomes %20).
+   *
    * @param parameters the original parameters map
    */
   private void addUrlEncodedParameters(Map<String, Object> parameters) {
-    // Handle sourceBranch encoding
     if (parameters.containsKey("sourceBranch")) {
       String sourceBranch = parameters.get("sourceBranch").toString();
-      try {
-        String encodedBranch = URLEncoder.encode(sourceBranch);
-        parameters.put("sourceBranchUrl", encodedBranch);
-        log.info("Added URL-encoded sourceBranch: {}", encodedBranch);
-      } catch (Exception e) {
-        log.error("Failed to URL encode sourceBranch", e);
-        parameters.put("sourceBranchUrl", sourceBranch); // Fallback to original
-      }
+      String encodedBranch = encodePathSegment(HtmlUtils.htmlUnescape(sourceBranch));
+      parameters.put("sourceBranchUrl", encodedBranch);
+      log.debug("Added URL-encoded sourceBranch: {}", encodedBranch);
     }
+  }
+
+  private static String encodePathSegment(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
   }
 
   /**
