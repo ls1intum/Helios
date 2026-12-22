@@ -9,7 +9,6 @@ import de.tum.cit.aet.helios.environment.status.StatusCheckType;
 import de.tum.cit.aet.helios.gitrepo.RepositoryInfoDto;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentDurationEstimate;
 import de.tum.cit.aet.helios.user.UserInfoDto;
-import de.tum.cit.aet.helios.workflow.WorkflowDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -37,14 +36,11 @@ public record EnvironmentDto(
     String serverUrl,
     StatusCheckType statusCheckType,
     String statusUrl,
-    String deploymentWorkflowBranch,
-    List<WorkflowDto> requiredPreDeploymentWorkflows,
     EnvironmentDeployment latestDeployment,
     EnvironmentStatusDto latestStatus,
     UserInfoDto lockedBy,
     OffsetDateTime lockedAt,
     Environment.Type type,
-    WorkflowDto deploymentWorkflow,
     Long lockExpirationThreshold,
     Long lockReservationThreshold,
     OffsetDateTime lockWillExpireAt,
@@ -238,20 +234,11 @@ public record EnvironmentDto(
         environment.getServerUrl(),
         environment.getStatusCheckType(),
         environment.getStatusUrl(),
-        environment.getDeploymentWorkflowBranch(),
-        environment.getRequiredPreDeploymentWorkflows() != null
-            ? environment.getRequiredPreDeploymentWorkflows().stream()
-                .map(WorkflowDto::fromWorkflow)
-                .toList()
-            : List.of(),
         envDeployment,
         latestStatus.map(EnvironmentStatusDto::fromEnvironmentStatus).orElse(null),
         UserInfoDto.fromUser(environment.getLockedBy()),
         environment.getLockedAt(),
         environment.getType(),
-        environment.getDeploymentWorkflow() != null
-            ? WorkflowDto.fromWorkflow(environment.getDeploymentWorkflow())
-            : null,
         environment.getLockExpirationThreshold(),
         environment.getLockReservationThreshold(),
         environment.getLockWillExpireAt(),

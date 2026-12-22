@@ -28,17 +28,12 @@ import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.nats.NatsNotificationPublisherService;
 import de.tum.cit.aet.helios.notification.email.LockReleasedPayload;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.Workflow;
-import de.tum.cit.aet.helios.workflow.WorkflowRepository;
-import de.tum.cit.aet.helios.workflow.WorkflowRun;
-import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -49,7 +44,6 @@ import org.jetbrains.annotations.NotNull;
 import org.kohsuke.github.GHRepository;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -68,8 +62,6 @@ public class EnvironmentService {
   private final DeploymentRepository deploymentRepository;
   @Lazy private final GitRepoSettingsService gitRepoSettingsService;
   private final GitRepoSettingsRepository gitRepoSettingsRepository;
-  private final WorkflowRepository workflowRepository;
-  private final WorkflowRunRepository workflowRunRepository;
   private final ProtectionRuleRepository protectionRuleRepository;
   private final ObjectMapper objectMapper;
   private final GitHubEnvironmentSyncService environmentSyncService;
@@ -618,24 +610,6 @@ public class EnvironmentService {
               }
               environment.setEnabled(environmentDto.enabled());
 
-              if (environmentDto.deploymentWorkflowBranch() != null
-                  && !environmentDto.deploymentWorkflowBranch().isEmpty()) {
-                try {
-                  var ghRepository =
-                      this.gitHubService.getRepository(
-                          environment.getRepository().getNameWithOwner());
-
-                  // This will throw an exception if the branch does not exist
-                  ghRepository.getBranch(environmentDto.deploymentWorkflowBranch());
-                } catch (Exception e) {
-                  throw new EnvironmentException(
-                      "The selected deployment workflow branch does not exist in the GitHub"
-                          + " repository. Please select a valid branch or leave it empty.");
-                }
-              }
-
-              environment.setDeploymentWorkflowBranch(environmentDto.deploymentWorkflowBranch());
-
               if (environmentDto.updatedAt() != null) {
                 environment.setUpdatedAt(environmentDto.updatedAt());
               }
@@ -661,23 +635,7 @@ public class EnvironmentService {
               if (environmentDto.type() != null) {
                 environment.setType(environmentDto.type());
               }
-              if (environmentDto.deploymentWorkflow() != null) {
-                Long workflowId = environmentDto.deploymentWorkflow().id();
-                // The deployment workflow must belong to the same repository as the environment;
-                // an unscoped findById let a foreign-repository workflow be attached here (mirrors
-                // the cross-repository guard already applied to required pre-deployment workflows).
-                Workflow wf =
-                    workflowRepository
-                        .findByIdAndRepositoryRepositoryId(
-                            workflowId, environment.getRepository().getRepositoryId())
-                        .orElseThrow(
-                            () ->
-                                new EntityNotFoundException(
-                                    "Workflow not found with ID: " + workflowId));
-                environment.setDeploymentWorkflow(wf);
-              }
               updatePlaybookOverride(environment, environmentDto.playbookOverride());
-              updateRequiredPreDeploymentWorkflows(environment, environmentDto);
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());
               if (environment.isLocked() && environment.getLockedAt() != null) {
@@ -708,145 +666,6 @@ public class EnvironmentService {
     environment.setPlaybookRepository(playbook.map(PlaybookLocation::repository).orElse(null));
     environment.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
     environment.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
-  }
-
-  private void updateRequiredPreDeploymentWorkflows(
-      Environment environment, EnvironmentDto environmentDto) {
-    if (environmentDto.requiredPreDeploymentWorkflows() == null) {
-      environment.setRequiredPreDeploymentWorkflows(new ArrayList<>());
-      return;
-    }
-
-    List<Workflow> workflows = environmentDto.requiredPreDeploymentWorkflows().stream()
-        .map(workflowDto -> workflowRepository
-            .findById(workflowDto.id())
-            .orElseThrow(() -> new EntityNotFoundException(
-                "Workflow not found with ID: " + workflowDto.id())))
-        .toList();
-
-    boolean containsCrossRepositoryWorkflow = workflows.stream()
-        .anyMatch(workflow -> workflow.getRepository() == null
-            || environment.getRepository() == null
-            || !workflow.getRepository().getRepositoryId()
-            .equals(environment.getRepository().getRepositoryId()));
-
-    if (containsCrossRepositoryWorkflow) {
-      throw new EnvironmentException(
-          "Required pre-deployment workflows must belong to the same repository as the"
-              + " environment.");
-    }
-
-    Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
-    if (deploymentWorkflow != null) {
-      Set<Long> requiredWorkflowIds =
-          workflows.stream().map(Workflow::getId).collect(Collectors.toSet());
-      if (requiredWorkflowIds.contains(deploymentWorkflow.getId())) {
-        throw new EnvironmentException(
-            "The deployment workflow cannot also be configured as a required pre-deployment"
-                + " workflow.");
-      }
-    }
-
-    environment.setRequiredPreDeploymentWorkflows(new ArrayList<>(workflows));
-  }
-
-  public EnvironmentDeploymentReadinessDto getDeploymentReadiness(
-      Long environmentId, String branch, String sha) {
-    Environment environment =
-        environmentRepository
-            .findByIdAndRepositoryRepositoryId(environmentId, RepositoryContext.getRepositoryId())
-            .orElseThrow(
-                () ->
-                    new EntityNotFoundException("Environment not found with ID: " + environmentId));
-
-    List<Workflow> requiredWorkflows = environment.getRequiredPreDeploymentWorkflows();
-    if (requiredWorkflows == null || requiredWorkflows.isEmpty()) {
-      return new EnvironmentDeploymentReadinessDto(
-          EnvironmentDeploymentReadinessDto.Status.UNCONFIGURED,
-          List.of());
-    }
-
-    List<EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto> workflowStatuses =
-        requiredWorkflows.stream()
-            .sorted((left, right) -> left.getName().compareToIgnoreCase(right.getName()))
-            .map(workflow -> buildRequiredWorkflowStatus(environment, workflow, branch, sha))
-            .toList();
-
-    boolean hasFailed =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status() == EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED);
-    boolean hasWaiting =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status() == EnvironmentDeploymentReadinessDto.WorkflowStatus.WAITING);
-    boolean hasMissingRun =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status()
-                        == EnvironmentDeploymentReadinessDto.WorkflowStatus.MISSING_RUN);
-
-    EnvironmentDeploymentReadinessDto.Status status =
-        hasFailed
-            ? EnvironmentDeploymentReadinessDto.Status.FAILED
-            : hasWaiting
-                ? EnvironmentDeploymentReadinessDto.Status.WAITING
-                : hasMissingRun
-                    ? EnvironmentDeploymentReadinessDto.Status.MISSING_RUN
-                    : EnvironmentDeploymentReadinessDto.Status.READY;
-
-    return new EnvironmentDeploymentReadinessDto(status, workflowStatuses);
-  }
-
-  private EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto buildRequiredWorkflowStatus(
-      Environment environment, Workflow workflow, String branch, String sha) {
-    Optional<WorkflowRun> latestRun =
-        workflowRunRepository
-            .findLatestForDeploymentReadiness(
-                workflow.getId(),
-                environment.getRepository().getRepositoryId(),
-                branch,
-                sha,
-                PageRequest.of(0, 1))
-            .stream()
-            .findFirst();
-
-    if (latestRun.isEmpty()) {
-      return new EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto(
-          workflow.getId(),
-          workflow.getName(),
-          EnvironmentDeploymentReadinessDto.WorkflowStatus.MISSING_RUN,
-          null,
-          null,
-          null,
-          null);
-    }
-
-    WorkflowRun run = latestRun.get();
-    return new EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto(
-        workflow.getId(),
-        workflow.getName(),
-        mapWorkflowRunToReadinessStatus(run),
-        run.getId(),
-        run.getHtmlUrl(),
-        run.getStatus(),
-        run.getConclusion().orElse(null));
-  }
-
-  private EnvironmentDeploymentReadinessDto.WorkflowStatus mapWorkflowRunToReadinessStatus(
-      WorkflowRun run) {
-    return switch (run.getStatus()) {
-      case COMPLETED -> run.getConclusion().orElse(WorkflowRun.Conclusion.UNKNOWN)
-              == WorkflowRun.Conclusion.SUCCESS
-          ? EnvironmentDeploymentReadinessDto.WorkflowStatus.READY
-          : EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED;
-      case REQUESTED, QUEUED, PENDING, WAITING, IN_PROGRESS, ACTION_REQUIRED ->
-          EnvironmentDeploymentReadinessDto.WorkflowStatus.WAITING;
-      default -> EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED;
-    };
   }
 
   // Called by GitRepoSettingsService when lock expiration threshold is updated

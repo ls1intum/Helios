@@ -37,61 +37,6 @@ paths:
       responses:
         "200":
           description: OK
-  /api/settings/{repositoryId}/workflows/{workflowId}/deployment-config:
-    get:
-      tags:
-      - git-repo-settings-controller
-      operationId: getDeploymentWorkflowConfig
-      parameters:
-      - name: repositoryId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: workflowId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
-    put:
-      tags:
-      - git-repo-settings-controller
-      operationId: upsertDeploymentWorkflowConfig
-      parameters:
-      - name: repositoryId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: workflowId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
-        required: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
   /api/settings/{repositoryId}/settings:
     get:
       tags:
@@ -1279,35 +1224,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvironmentReviewersDto"
-  /api/environments/{environmentId}/deployment-readiness:
-    get:
-      tags:
-      - environment-controller
-      operationId: getDeploymentReadiness
-      parameters:
-      - name: environmentId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: branch
-        in: query
-        required: true
-        schema:
-          type: string
-      - name: sha
-        in: query
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EnvironmentDeploymentReadinessDto"
   /api/environments/userLocking:
     get:
       tags:
@@ -1667,14 +1583,6 @@ paths:
           description: OK
 components:
   schemas:
-    DeploymentWorkflowConfigDto:
-      type: object
-      properties:
-        workflowId:
-          type: integer
-          format: int64
-        deployJobName:
-          type: string
     GitRepoSettingsDto:
       type: object
       properties:
@@ -1909,12 +1817,6 @@ components:
           - PUSH_UPDATE
         statusUrl:
           type: string
-        deploymentWorkflowBranch:
-          type: string
-        requiredPreDeploymentWorkflows:
-          type: array
-          items:
-            $ref: "#/components/schemas/WorkflowDto"
         latestDeployment:
           $ref: "#/components/schemas/EnvironmentDeployment"
         latestStatus:
@@ -1930,8 +1832,6 @@ components:
           - TEST
           - STAGING
           - PRODUCTION
-        deploymentWorkflow:
-          $ref: "#/components/schemas/WorkflowDto"
         lockExpirationThreshold:
           type: integer
           format: int64
@@ -2072,52 +1972,6 @@ components:
       - id
       - login
       - name
-    WorkflowDto:
-      type: object
-      properties:
-        id:
-          type: integer
-          format: int64
-        repository:
-          $ref: "#/components/schemas/RepositoryInfoDto"
-        name:
-          type: string
-        path:
-          type: string
-        fileNameWithExtension:
-          type: string
-        state:
-          type: string
-          enum:
-          - ACTIVE
-          - DELETED
-          - DISABLED_FORK
-          - DISABLED_INACTIVITY
-          - DISABLED_MANUALLY
-          - UNKNOWN
-        url:
-          type: string
-        htmlUrl:
-          type: string
-        badgeUrl:
-          type: string
-        label:
-          type: string
-          enum:
-          - NONE
-          - TEST
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-      required:
-      - id
-      - label
-      - name
-      - path
-      - state
     AssignEnvironmentsRequest:
       type: object
       properties:
@@ -2357,6 +2211,52 @@ components:
           type: string
           enum:
           - RUNNING
+    WorkflowDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        repository:
+          $ref: "#/components/schemas/RepositoryInfoDto"
+        name:
+          type: string
+        path:
+          type: string
+        fileNameWithExtension:
+          type: string
+        state:
+          type: string
+          enum:
+          - ACTIVE
+          - DELETED
+          - DISABLED_FORK
+          - DISABLED_INACTIVITY
+          - DISABLED_MANUALLY
+          - UNKNOWN
+        url:
+          type: string
+        htmlUrl:
+          type: string
+        badgeUrl:
+          type: string
+        label:
+          type: string
+          enum:
+          - NONE
+          - TEST
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - label
+      - name
+      - path
+      - state
     PaginatedWorkflowRunsResponse:
       type: object
       properties:
@@ -2800,80 +2700,6 @@ components:
           type: string
         type:
           type: string
-    EnvironmentDeploymentReadinessDto:
-      type: object
-      properties:
-        status:
-          type: string
-          enum:
-          - UNCONFIGURED
-          - READY
-          - WAITING
-          - FAILED
-          - MISSING_RUN
-        workflows:
-          type: array
-          items:
-            $ref: "#/components/schemas/RequiredWorkflowStatusDto"
-    RequiredWorkflowStatusDto:
-      type: object
-      properties:
-        workflowId:
-          type: integer
-          format: int64
-        workflowName:
-          type: string
-        status:
-          type: string
-          enum:
-          - READY
-          - WAITING
-          - FAILED
-          - MISSING_RUN
-        runId:
-          type:
-          - integer
-          - "null"
-          format: int64
-        runHtmlUrl:
-          type:
-          - string
-          - "null"
-        runStatus:
-          type:
-          - string
-          - "null"
-          enum:
-          - QUEUED
-          - IN_PROGRESS
-          - COMPLETED
-          - ACTION_REQUIRED
-          - CANCELLED
-          - FAILURE
-          - NEUTRAL
-          - SKIPPED
-          - STALE
-          - SUCCESS
-          - TIMED_OUT
-          - REQUESTED
-          - WAITING
-          - PENDING
-          - UNKNOWN
-        runConclusion:
-          type:
-          - string
-          - "null"
-          enum:
-          - ACTION_REQUIRED
-          - CANCELLED
-          - FAILURE
-          - NEUTRAL
-          - SUCCESS
-          - SKIPPED
-          - STALE
-          - TIMED_OUT
-          - STARTUP_FAILURE
-          - UNKNOWN
     EnvironmentLockHistoryDto:
       type: object
       properties:
