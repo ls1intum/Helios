@@ -5,7 +5,7 @@ import { injectQuery } from '@tanstack/angular-query-experimental';
 
 /**
  * Whether the current user needs and has a linked TUM identity, which the Helios server requires
- * to deploy to agent environments. Users log in with GitHub and link a TUM account in Keycloak.
+ * to deploy. Users log in with GitHub and link a TUM account in Keycloak.
  */
 @Injectable({
   providedIn: 'root',
@@ -21,7 +21,7 @@ export class TumIdentityService {
 
   readonly status = computed(() => this.statusQuery.data());
 
-  /** True when agent environments require a TUM identity and the user has not linked one yet. */
+  /** True when deploying requires a TUM identity and the user has not linked one yet. */
   readonly linkRequired = computed(() => {
     const status = this.status();
     return !!status && status.required && !status.linked;

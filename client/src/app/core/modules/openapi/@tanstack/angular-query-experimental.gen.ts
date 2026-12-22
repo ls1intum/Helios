@@ -27,9 +27,7 @@ import {
   getBranchByRepositoryIdAndName,
   getCommitByRepositoryIdAndName,
   getDeploymentById,
-  getDeploymentReadiness,
   getDeploymentsByEnvironmentId,
-  getDeploymentWorkflowConfig,
   getEnvironmentById,
   getEnvironmentReviewers,
   getEnvironmentsByRepositoryId,
@@ -84,7 +82,6 @@ import {
   updateUserSettings,
   updateWorkflowGroups,
   updateWorkflowLabel,
-  upsertDeploymentWorkflowConfig,
 } from '../sdk.gen';
 import type {
   ApproveData,
@@ -130,12 +127,8 @@ import type {
   GetCommitByRepositoryIdAndNameResponse,
   GetDeploymentByIdData,
   GetDeploymentByIdResponse,
-  GetDeploymentReadinessData,
-  GetDeploymentReadinessResponse,
   GetDeploymentsByEnvironmentIdData,
   GetDeploymentsByEnvironmentIdResponse,
-  GetDeploymentWorkflowConfigData,
-  GetDeploymentWorkflowConfigResponse,
   GetEnvironmentByIdData,
   GetEnvironmentByIdResponse,
   GetEnvironmentReviewersData,
@@ -231,8 +224,6 @@ import type {
   UpdateUserSettingsData,
   UpdateWorkflowGroupsData,
   UpdateWorkflowLabelData,
-  UpsertDeploymentWorkflowConfigData,
-  UpsertDeploymentWorkflowConfigResponse,
 } from '../types.gen';
 
 export const updateWorkflowLabelMutation = (options?: Partial<Options<UpdateWorkflowLabelData>>): MutationOptions<unknown, DefaultError, Options<UpdateWorkflowLabelData>> => {
@@ -278,38 +269,6 @@ const createQueryKey = <TOptions extends Options>(id: string, options?: TOptions
     params.query = options.query;
   }
   return [params];
-};
-
-export const getDeploymentWorkflowConfigQueryKey = (options: Options<GetDeploymentWorkflowConfigData>) => createQueryKey('getDeploymentWorkflowConfig', options);
-
-export const getDeploymentWorkflowConfigOptions = (options: Options<GetDeploymentWorkflowConfigData>) =>
-  queryOptions<GetDeploymentWorkflowConfigResponse, DefaultError, GetDeploymentWorkflowConfigResponse, ReturnType<typeof getDeploymentWorkflowConfigQueryKey>>({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getDeploymentWorkflowConfig({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      });
-      return data;
-    },
-    queryKey: getDeploymentWorkflowConfigQueryKey(options),
-  });
-
-export const upsertDeploymentWorkflowConfigMutation = (
-  options?: Partial<Options<UpsertDeploymentWorkflowConfigData>>
-): MutationOptions<UpsertDeploymentWorkflowConfigResponse, DefaultError, Options<UpsertDeploymentWorkflowConfigData>> => {
-  const mutationOptions: MutationOptions<UpsertDeploymentWorkflowConfigResponse, DefaultError, Options<UpsertDeploymentWorkflowConfigData>> = {
-    mutationFn: async fnOptions => {
-      const { data } = await upsertDeploymentWorkflowConfig({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      });
-      return data;
-    },
-  };
-  return mutationOptions;
 };
 
 export const getGitRepoSettingsQueryKey = (options: Options<GetGitRepoSettingsData>) => createQueryKey('getGitRepoSettings', options);
@@ -1329,22 +1288,6 @@ export const getEnvironmentReviewersOptions = (options: Options<GetEnvironmentRe
       return data;
     },
     queryKey: getEnvironmentReviewersQueryKey(options),
-  });
-
-export const getDeploymentReadinessQueryKey = (options: Options<GetDeploymentReadinessData>) => createQueryKey('getDeploymentReadiness', options);
-
-export const getDeploymentReadinessOptions = (options: Options<GetDeploymentReadinessData>) =>
-  queryOptions<GetDeploymentReadinessResponse, DefaultError, GetDeploymentReadinessResponse, ReturnType<typeof getDeploymentReadinessQueryKey>>({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getDeploymentReadiness({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      });
-      return data;
-    },
-    queryKey: getDeploymentReadinessQueryKey(options),
   });
 
 export const getEnvironmentsByUserLockingQueryKey = (options?: Options<GetEnvironmentsByUserLockingData>) => createQueryKey('getEnvironmentsByUserLocking', options);

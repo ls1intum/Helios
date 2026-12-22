@@ -211,7 +211,6 @@ describe('EnvironmentListViewComponent', () => {
   describe('cancelDeployment', () => {
     const agentEnvironment = (overrides: Partial<EnvironmentDto> = {}) =>
       environment(5, 'agent-env', {
-        deploymentMethod: 'AGENT',
         latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS' },
         ...overrides,
       });
@@ -232,13 +231,15 @@ describe('EnvironmentListViewComponent', () => {
       expect(mutate).toHaveBeenCalledWith({ body: { heliosDeploymentId: 42 } });
     });
 
-    it('keeps sending the workflow run id for GitHub deployments', () => {
+    it('should refuse to cancel a historical GitHub deployment', () => {
+      const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       const mutate = confirmAndCapture(
         environment(6, 'gh-env', {
           latestDeployment: { id: 1, type: 'HELIOS', state: 'IN_PROGRESS', workflowRunHtmlUrl: 'https://github.com/org/repo/actions/runs/777' },
         })
       );
-      expect(mutate).toHaveBeenCalledWith({ body: { workflowRunId: 777 } });
+      expect(mutate).not.toHaveBeenCalled();
+      expect(add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
     });
 
     describe('pending state', () => {

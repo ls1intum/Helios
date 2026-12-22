@@ -96,7 +96,6 @@ export class EnvironmentListViewComponent implements OnDestroy {
   deployable = input<boolean | undefined>();
   hideLinkToList = input<boolean | undefined>();
   branchName = input<string | undefined>();
-  commitSha = input<string | undefined>();
 
   isLoggedIn = computed(() => this.keycloakService.isLoggedIn());
   isAdmin = computed(() => this.permissionService.isAdmin());
@@ -401,53 +400,23 @@ export class EnvironmentListViewComponent implements OnDestroy {
       return;
     }
 
-    // Helios Runner deployments have no GitHub workflow run; cancel them by Helios deployment id.
-    if (isAgentDeployment(environment)) {
-      this.confirmationService.confirm({
-        header: 'Cancel Deployment',
-        message: `Are you sure you want to cancel the ongoing deployment to ${environment.name}?`,
-        accept: () => {
-          const heliosDeploymentId = environment.latestDeployment?.id;
-          if (heliosDeploymentId === undefined) {
-            return;
-          }
-          this.setCancelling(heliosDeploymentId, true);
-          this.cancelDeploymentMutation.mutate({ body: { heliosDeploymentId } });
-        },
-      });
-      return;
-    }
-
-    // Extract workflowRunId from the URL if available
-    let workflowRunId: number | undefined;
-    const workflowRunUrl = environment.latestDeployment.workflowRunHtmlUrl;
-
-    if (workflowRunUrl) {
-      // URL format: https://github.com/org-name/repo-name/actions/runs/12345678
-      const matches = workflowRunUrl.match(/\/runs\/(\d+)$/);
-      if (matches && matches[1]) {
-        workflowRunId = parseInt(matches[1], 10);
-      }
-    }
-
-    // If we couldn't extract workflowRunId, show an error
-    if (!workflowRunId) {
+    // Deployments are cancelled by their Helios deployment id; historical GitHub deployments cannot be cancelled.
+    if (!isAgentDeployment(environment)) {
       this.messageService.add({
         severity: 'error',
         summary: 'Error',
-        detail: 'Could not determine the workflow run ID from the deployment information',
+        detail: 'This deployment was not started by the Helios Runner and cannot be cancelled',
       });
       return;
     }
 
+    const heliosDeploymentId = environment.latestDeployment.id;
     this.confirmationService.confirm({
       header: 'Cancel Deployment',
       message: `Are you sure you want to cancel the ongoing deployment to ${environment.name}?`,
       accept: () => {
-        const payload = {
-          workflowRunId: workflowRunId,
-        };
-        this.cancelDeploymentMutation.mutate({ body: payload });
+        this.setCancelling(heliosDeploymentId, true);
+        this.cancelDeploymentMutation.mutate({ body: { heliosDeploymentId } });
       },
     });
   }

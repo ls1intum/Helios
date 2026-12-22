@@ -36,13 +36,7 @@
             </div>
           </p-button>
           @if (canUserDeploy() && tumLinkRequired()) {
-            <p-button
-              class="border-r-2"
-              severity="secondary"
-              (click)="onLinkTum($event)"
-              pTooltip="Deploying to agent environments requires a linked TUM account."
-              tooltipPosition="top"
-            >
+            <p-button class="border-r-2" severity="secondary" (click)="onLinkTum($event)" pTooltip="Deploying requires a linked TUM account." tooltipPosition="top">
               <div class="flex items-center">
                 <i-tabler name="link" class="w-4 h-4 mr-1.5 shrink-0" />
                 <span>Link TUM account</span>
@@ -74,20 +68,6 @@
             }
           }
         }
-      }
-
-      <!-- Approve Button -->
-      @if (environment().latestDeployment?.state === 'WAITING' && environment().latestDeployment?.workflowRunHtmlUrl) {
-        <p-button
-          severity="success"
-          (click)="openExternalLink($event, $safeNavigationMigration(environment().latestDeployment?.workflowRunHtmlUrl))"
-          pTooltip="Approve deployment on GitHub"
-          tooltipPosition="top"
-        >
-          <div class="flex items-center">
-            <i-tabler name="check" class="w-4 h-4 shrink-0" />
-          </div>
-        </p-button>
       }
     </p-buttongroup>
   </div>

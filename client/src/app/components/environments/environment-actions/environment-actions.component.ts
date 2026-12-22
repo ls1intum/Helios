@@ -13,12 +13,11 @@ import { TumIdentityService } from '@app/core/services/tum-identity.service';
 import { isAgentCancellable, isAgentDeployment } from '../agent-deployment';
 import { EnvironmentReviewersComponent } from '../environment-reviewers/environment-reviewers.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconCheck, IconCloudUpload, IconLink, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
+import { IconCloudUpload, IconLink, IconLock, IconLockOpen, IconLockPlus, IconPencil, IconX } from 'angular-tabler-icons/icons';
 
 type DeploymentState = NonNullable<EnvironmentDeployment['state']>;
 
 const ACTIVE_DEPLOYMENT_STATES = new Set<DeploymentState>(['WAITING', 'PENDING', 'REQUESTED', 'QUEUED', 'IN_PROGRESS']);
-const STALE_DEPLOYMENT_UNLOCK_TIMEOUT_MS = 20 * 60 * 1000;
 
 @Component({
   selector: 'app-environment-actions',
@@ -30,7 +29,6 @@ const STALE_DEPLOYMENT_UNLOCK_TIMEOUT_MS = 20 * 60 * 1000;
       IconLock,
       IconLockOpen,
       IconLockPlus,
-      IconCheck,
       IconPencil,
       IconX,
     }),
@@ -72,11 +70,11 @@ export class EnvironmentActionsComponent {
 
   readonly canUserDeploy = computed(() => !!(this.isLoggedIn() && (!this.environment().locked || this.isCurrentUserLocked()) && this.hasDeployPermissions()));
 
-  // Agent environments require a linked TUM identity (enforced by the Helios server as well).
-  readonly tumLinkRequired = computed(() => this.environment().deploymentMethod === 'AGENT' && this.tumIdentityService.linkRequired());
+  // Deploying requires a linked TUM identity (enforced by the Helios server as well).
+  readonly tumLinkRequired = computed(() => this.tumIdentityService.linkRequired());
 
-  // Helios Runner environments need a playbook location (environment override or project default).
-  readonly playbookMissing = computed(() => this.environment().deploymentMethod === 'AGENT' && !this.environment().effectivePlaybook);
+  // The Helios Runner needs a playbook location (environment override or project default).
+  readonly playbookMissing = computed(() => !this.environment().effectivePlaybook);
 
   // The playbook guide is for maintainers only.
   readonly playbookGuideLink = computed(() => {
@@ -124,16 +122,12 @@ export class EnvironmentActionsComponent {
       return 'Link your TUM account to deploy to this environment.';
     }
     if (this.playbookMissing()) {
-      return 'No Ansible playbook is configured for this Helios Runner environment.';
+      return 'No Ansible playbook is configured for this environment.';
     }
     return this.environment().locked ? 'This will deploy to the server.' : 'This will lock the environment then deploy.';
   });
 
   readonly getUnlockToolTip = computed(() => {
-    if (this.canUnlockStaleDeployment()) {
-      return 'Deployment appears stale. You can unlock this environment.';
-    }
-
     if (this.activeDeploymentBlocksUnlock()) {
       return 'Cancel the ongoing deployment before unlocking this environment.';
     }
@@ -169,23 +163,8 @@ export class EnvironmentActionsComponent {
     return this.isActiveDeployment(this.environment().latestDeployment);
   });
 
-  readonly canUnlockStaleDeployment = computed(() => {
-    const deployment = this.environment().latestDeployment;
-    if (!this.isUnlockBlockingDeployment(deployment)) {
-      return false;
-    }
-
-    const isAllowed = this.hasUnlockPermissions() || this.isCurrentUserLocked() || (this.timeUntilReservationExpires() ?? -1) === 0;
-    if (!isAllowed) {
-      return false;
-    }
-
-    return Date.now() - new Date(deployment.statusUpdatedAt).getTime() >= STALE_DEPLOYMENT_UNLOCK_TIMEOUT_MS;
-  });
-
-  readonly activeDeploymentBlocksUnlock = computed(() => {
-    return this.isUnlockBlockingDeployment(this.environment().latestDeployment) && !this.canUnlockStaleDeployment();
-  });
+  /** The Helios server refuses to unlock while the latest Helios deployment is active. */
+  readonly activeDeploymentBlocksUnlock = computed(() => this.isUnlockBlockingDeployment(this.environment().latestDeployment));
 
   /** A Helios Runner deployment whose cancellation is being sent or was already requested. */
   readonly isCancelling = computed(() => isAgentDeployment(this.environment()) && (this.cancelPending() || !!this.environment().latestDeployment?.cancelRequested));
@@ -194,26 +173,9 @@ export class EnvironmentActionsComponent {
     if (!this.isDeploymentInProgress() || !this.canActOnDeployments() || this.isCancelling()) {
       return false;
     }
-    // Helios Runner deployments have no GitHub workflow run; they are cancelled by Helios deployment id.
-    if (isAgentDeployment(this.environment())) {
-      return isAgentCancellable(this.environment().latestDeployment);
-    }
-    return !!this.environment().latestDeployment?.workflowRunHtmlUrl;
+    // Deployments are cancelled by their Helios deployment id; historical GitHub deployments cannot be cancelled.
+    return isAgentDeployment(this.environment()) && isAgentCancellable(this.environment().latestDeployment);
   });
-
-  openExternalLink(event: MouseEvent, link?: string): void {
-    event.stopPropagation();
-    if (link) {
-      window.open(this.getFullUrl(link), '_blank');
-    }
-  }
-
-  getFullUrl(url: string): string {
-    if (url && !url.startsWith('http') && !url.startsWith('https')) {
-      return 'http://' + url;
-    }
-    return url;
-  }
 
   onDeploy(event: Event) {
     this.deploy.emit(event);
@@ -254,7 +216,7 @@ export class EnvironmentActionsComponent {
     return !!deployment?.state && ACTIVE_DEPLOYMENT_STATES.has(deployment.state);
   }
 
-  private isUnlockBlockingDeployment(deployment: EnvironmentDeployment | undefined): deployment is EnvironmentDeployment & { statusUpdatedAt: string } {
+  private isUnlockBlockingDeployment(deployment: EnvironmentDeployment | undefined): boolean {
     return this.isActiveDeployment(deployment) && !!deployment?.statusUpdatedAt;
   }
 }

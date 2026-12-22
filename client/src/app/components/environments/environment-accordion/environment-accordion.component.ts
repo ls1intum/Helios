@@ -17,13 +17,11 @@ import { RouterLink } from '@angular/router';
 import { EnvironmentStatusTagComponent } from '../environment-status-tag/environment-status-tag.component';
 import { signal } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
-import { GithubLinkButtonComponent } from '@app/components/github-link-button/github-link-button.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExternalLink, IconGitPullRequest, IconHistory, IconTag } from 'angular-tabler-icons/icons';
 import { PermissionService } from '@app/core/services/permission.service';
 import { AgentLogComponent } from '../agent-log/agent-log.component';
 import { isAgentDeployment, isAgentOffline } from '../agent-deployment';
-import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-jobs-status.component';
 
 @Component({
   selector: 'app-environment-accordion',
@@ -44,8 +42,6 @@ import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-job
     FormsModule,
     RouterLink,
     EnvironmentStatusTagComponent,
-    WorkflowJobsStatusComponent,
-    GithubLinkButtonComponent,
     AgentLogComponent,
   ],
   providers: [
@@ -83,11 +79,6 @@ export class EnvironmentAccordionComponent {
   readonly latestDeploymentId = computed(() => this.environment().latestDeployment?.id);
   /** The log is only readable with write permission (the server enforces the same rule). */
   readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());
-  /**
-   * GitHub workflow job details only exist for the GitHub method; a Helios Runner environment may still carry the run link of an
-   * earlier GitHub deployment, which GitHub may no longer find.
-   */
-  readonly showWorkflowJobs = computed(() => this.environment().deploymentMethod !== 'AGENT');
 
   onDeploy(event: Event) {
     event.stopPropagation();

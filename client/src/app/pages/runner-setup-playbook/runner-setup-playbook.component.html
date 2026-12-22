@@ -2,9 +2,8 @@
   <div heading>Setup Helios Runner: Playbook</div>
   <div description>
     Step ① of the setup, for the maintainer. Next, the project admin creates the Helios Runner in the
-    <a [routerLink]="heliosGuideLink()" class="underline underline-offset-2">Helios guide</a> (②). For environments with the Deployment Method Helios Runner, Helios sends each
-    deployment to a Helios Runner, which runs an Ansible playbook from a GitHub repository. Write the playbook as described below, then set where it is: as project default for all
-    environments, or
+    <a [routerLink]="heliosGuideLink()" class="underline underline-offset-2">Helios guide</a> (②). Helios sends each deployment to a Helios Runner, which runs an Ansible playbook
+    from a GitHub repository. Write the playbook as described below, then set where it is: as project default for all environments, or
     @if (canEditEnvironments()) {
       per environment on its edit page.
     } @else {
@@ -116,7 +115,6 @@
         <ng-template #header>
           <tr>
             <th>Environment</th>
-            <th>Deployment Method</th>
             <th>Playbook</th>
             <th>Source</th>
             @if (canEditEnvironments()) {
@@ -127,7 +125,6 @@
         <ng-template #body let-row>
           <tr [attr.data-testid]="'playbook-environment-' + row.environment.id">
             <td>{{ row.label }}</td>
-            <td>{{ row.environment.deploymentMethod === 'AGENT' ? 'Helios Runner' : 'GitHub + Gateway' }}</td>
             <td>
               @if (row.location; as location) {
                 <div class="flex flex-col">
@@ -164,7 +161,7 @@
         </ng-template>
         <ng-template #emptymessage>
           <tr>
-            <td colspan="5">No environments found.</td>
+            <td colspan="4">No environments found.</td>
           </tr>
         </ng-template>
       </p-table>

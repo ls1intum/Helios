@@ -76,7 +76,6 @@ describe('EnvironmentActionsComponent', () => {
     state,
     type: 'HELIOS',
     statusUpdatedAt: new Date().toISOString(),
-    workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1',
     ...overrides,
   });
 
@@ -117,7 +116,7 @@ describe('EnvironmentActionsComponent', () => {
     expect(component.getUnlockToolTip()).toBe('Cancel the ongoing deployment before unlocking this environment.');
   });
 
-  it('keeps cancel available while an active deployment has a workflow run URL', () => {
+  it('should offer cancel for an active Helios Runner deployment', () => {
     setEnvironment(deployment('IN_PROGRESS'));
 
     expect(component.canCancelDeployment()).toBe(true);
@@ -125,29 +124,32 @@ describe('EnvironmentActionsComponent', () => {
   });
 
   // A Helios deployment awaiting approval (WAITING on the server) arrives as REQUESTED.
-  it.each(['REQUESTED', 'QUEUED', 'IN_PROGRESS'] as const)('offers cancel for a %s Helios Runner deployment that has no workflow run URL', state => {
-    setEnvironment(deployment(state, { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+  it.each(['REQUESTED', 'QUEUED', 'IN_PROGRESS'] as const)('should offer cancel for a %s Helios Runner deployment', state => {
+    setEnvironment(deployment(state));
 
     expect(component.canCancelDeployment()).toBe(true);
   });
 
-  it('does not offer cancel without a workflow run URL for GitHub deployments', () => {
-    setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'GITHUB' });
+  it.each([
+    ['dispatched to a GitHub workflow', { workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }],
+    ['ingested from GitHub', { type: 'GITHUB' }],
+  ] as const)('should not offer cancel for a historical deployment %s', (_, historical) => {
+    setEnvironment(deployment('IN_PROGRESS', historical));
 
     expect(component.canCancelDeployment()).toBe(false);
   });
 
   it('does not offer cancel for a Helios Runner deployment that is not cancellable', () => {
-    setEnvironment(deployment('PENDING', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+    setEnvironment(deployment('PENDING'));
 
     expect(component.canCancelDeployment()).toBe(false);
   });
 
   describe('requested cancellation', () => {
-    const agentRunning = (overrides: Partial<EnvironmentDeployment> = {}) => deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined, ...overrides });
+    const agentRunning = (overrides: Partial<EnvironmentDeployment> = {}) => deployment('IN_PROGRESS', overrides);
 
     it('disables cancel once the server reports a requested cancellation', () => {
-      setEnvironment(agentRunning({ cancelRequested: true }), { deploymentMethod: 'AGENT' });
+      setEnvironment(agentRunning({ cancelRequested: true }));
 
       expect(component.isCancelling()).toBe(true);
       expect(component.canCancelDeployment()).toBe(false);
@@ -155,7 +157,7 @@ describe('EnvironmentActionsComponent', () => {
     });
 
     it('disables cancel while the cancellation request is pending', () => {
-      setEnvironment(agentRunning({ cancelRequested: false }), { deploymentMethod: 'AGENT' });
+      setEnvironment(agentRunning({ cancelRequested: false }));
       fixture.componentRef.setInput('cancelPending', true);
 
       expect(component.canCancelDeployment()).toBe(false);
@@ -163,7 +165,7 @@ describe('EnvironmentActionsComponent', () => {
     });
 
     it('enables cancel again when the pending request failed', () => {
-      setEnvironment(agentRunning(), { deploymentMethod: 'AGENT' });
+      setEnvironment(agentRunning());
       fixture.componentRef.setInput('cancelPending', true);
       expect(component.canCancelDeployment()).toBe(false);
 
@@ -173,12 +175,12 @@ describe('EnvironmentActionsComponent', () => {
       expect(component.getCancelDeploymentToolTip()).toBe('This will cancel the ongoing deployment.');
     });
 
-    it('leaves GitHub deployments unaffected', () => {
-      setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true }), { deploymentMethod: 'GITHUB' });
+    it('should not mark a historical GitHub deployment as cancelling', () => {
+      setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true, workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }));
       fixture.componentRef.setInput('cancelPending', true);
 
       expect(component.isCancelling()).toBe(false);
-      expect(component.canCancelDeployment()).toBe(true);
+      expect(component.canCancelDeployment()).toBe(false);
     });
   });
 
@@ -206,30 +208,16 @@ describe('EnvironmentActionsComponent', () => {
     expect(component.getUnlockToolTip()).toBe('Cancel the ongoing deployment before unlocking this environment.');
   });
 
-  it('allows the lock owner to unlock stale active deployments', () => {
-    isMaintainer = false;
-    currentGithubId = '1';
-    setEnvironment(
-      deployment('IN_PROGRESS', {
-        statusUpdatedAt: new Date(Date.now() - 21 * 60 * 1000).toISOString(),
-      })
-    );
+  it.each([
+    [false, '1'],
+    [true, '2'],
+  ])('should keep unlock blocked for a long-running active deployment (maintainer: %s)', (maintainer, githubId) => {
+    isMaintainer = maintainer;
+    currentGithubId = githubId;
+    setEnvironment(deployment('IN_PROGRESS', { statusUpdatedAt: new Date(Date.now() - 21 * 60 * 1000).toISOString() }));
 
-    expect(component.canUnlock()).toBe(true);
-    expect(component.getUnlockToolTip()).toBe('Deployment appears stale. You can unlock this environment.');
-  });
-
-  it('allows maintainers to unlock stale active deployments on another user’s lock', () => {
-    isMaintainer = true;
-    currentGithubId = '2';
-    setEnvironment(
-      deployment('IN_PROGRESS', {
-        statusUpdatedAt: new Date(Date.now() - 21 * 60 * 1000).toISOString(),
-      })
-    );
-
-    expect(component.canUnlock()).toBe(true);
-    expect(component.getUnlockToolTip()).toBe('Deployment appears stale. You can unlock this environment.');
+    expect(component.canUnlock()).toBe(false);
+    expect(component.getUnlockToolTip()).toBe('Cancel the ongoing deployment before unlocking this environment.');
   });
 
   it('does not disable lock extension when an active deployment blocks unlock', () => {
@@ -249,7 +237,7 @@ describe('EnvironmentActionsComponent', () => {
 
     it('deploy button disabled with link action when required and not linked', async () => {
       tumStatus({ required: true, linked: false, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT' });
+      setEnvironment(undefined);
       await settle();
 
       expect(component.canUserDeploy()).toBe(true);
@@ -260,7 +248,7 @@ describe('EnvironmentActionsComponent', () => {
 
     it('link action calls keycloak.login with idp_link:<alias from endpoint>', async () => {
       tumStatus({ required: true, linked: false, idpAlias: 'tum-production' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT' });
+      setEnvironment(undefined);
       await settle();
 
       const event = new MouseEvent('click');
@@ -273,7 +261,7 @@ describe('EnvironmentActionsComponent', () => {
 
     it('deploy enabled when linked', async () => {
       tumStatus({ required: true, linked: true, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
+      setEnvironment(undefined, { effectivePlaybook: playbook });
       await settle();
 
       expect(component.tumLinkRequired()).toBe(false);
@@ -282,57 +270,40 @@ describe('EnvironmentActionsComponent', () => {
 
     it('deploy enabled when the TUM identity is not required', async () => {
       tumStatus({ required: false, linked: false, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
+      setEnvironment(undefined, { effectivePlaybook: playbook });
       await settle();
 
       expect(component.tumLinkRequired()).toBe(false);
       expect(component.canDeploy()).toBe(true);
-    });
-
-    it('GITHUB env unaffected', async () => {
-      tumStatus({ required: true, linked: false, idpAlias: 'tum' });
-      setEnvironment(undefined, { deploymentMethod: 'GITHUB' });
-      await settle();
-
-      expect(component.tumLinkRequired()).toBe(false);
-      expect(component.canDeploy()).toBe(true);
-      expect(component.getDeployTooltip()).toBe('This will deploy to the server.');
     });
   });
   describe('playbook location', () => {
-    it('disables deploy for a Helios Runner environment without a playbook location', () => {
+    it('should disable deploy for an environment without a playbook location', () => {
       isMaintainer = true;
-      setEnvironment(undefined, { deploymentMethod: 'AGENT', repository });
+      setEnvironment(undefined, { repository });
 
       expect(component.playbookMissing()).toBe(true);
       expect(component.canDeploy()).toBe(false);
-      expect(component.getDeployTooltip()).toBe('No Ansible playbook is configured for this Helios Runner environment.');
+      expect(component.getDeployTooltip()).toBe('No Ansible playbook is configured for this environment.');
       expect(component.playbookGuideLink()).toBe('/repo/5/environment/runner-setup/playbook');
     });
 
     it('offers no link to the maintainer-only playbook guide to non-maintainers', () => {
       isMaintainer = false;
-      setEnvironment(undefined, { deploymentMethod: 'AGENT', repository });
+      setEnvironment(undefined, { repository });
 
       expect(component.playbookGuideLink()).toBeNull();
     });
 
     it('allows deploy once a playbook location is in effect', () => {
-      setEnvironment(undefined, { deploymentMethod: 'AGENT', effectivePlaybook: playbook });
-
-      expect(component.playbookMissing()).toBe(false);
-      expect(component.canDeploy()).toBe(true);
-    });
-
-    it('does not require a playbook for GitHub environments', () => {
-      setEnvironment(undefined, { deploymentMethod: 'GITHUB' });
+      setEnvironment(undefined, { effectivePlaybook: playbook });
 
       expect(component.playbookMissing()).toBe(false);
       expect(component.canDeploy()).toBe(true);
     });
 
     it('still offers cancel for a running Helios Runner deployment without a playbook location', () => {
-      setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined }), { deploymentMethod: 'AGENT' });
+      setEnvironment(deployment('IN_PROGRESS'));
 
       expect(component.canCancelDeployment()).toBe(true);
     });
@@ -363,7 +334,7 @@ describe('EnvironmentActionsComponent', () => {
       const hint = () => (fixture.nativeElement as HTMLElement).querySelector('[data-testid="playbook-missing-hint"]') as HTMLAnchorElement | null;
 
       it('renders a disabled Cancelling… button for a requested cancellation', async () => {
-        setEnvironment(deployment('IN_PROGRESS', { workflowRunHtmlUrl: undefined, cancelRequested: true }), { deploymentMethod: 'AGENT', locked: false });
+        setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true }), { locked: false });
         await fixture.whenStable();
 
         const button = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(b => b.textContent?.includes('Cancelling…')) as
@@ -372,13 +343,17 @@ describe('EnvironmentActionsComponent', () => {
         expect(button!.disabled).toBe(true);
       });
 
+      it('should not offer approving a waiting historical deployment on GitHub', async () => {
+        setEnvironment(deployment('WAITING', { workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }), { locked: false });
+        await fixture.whenStable();
+
+        expect((fixture.nativeElement as HTMLElement).querySelector('[ptooltip="Approve deployment on GitHub"]')).toBeNull();
+        expect((fixture.nativeElement as HTMLElement).innerHTML).not.toContain('Approve deployment on GitHub');
+      });
+
       it('disables Deploy and links the hint to the playbook guide', async () => {
         isMaintainer = true;
-        setEnvironment(undefined, {
-          locked: false,
-          deploymentMethod: 'AGENT',
-          repository,
-        });
+        setEnvironment(undefined, { locked: false, repository });
         await fixture.whenStable();
 
         expect(deployButton()?.disabled).toBe(true);
@@ -388,7 +363,7 @@ describe('EnvironmentActionsComponent', () => {
 
       it('shows the hint without a link to non-maintainers', async () => {
         isMaintainer = false;
-        setEnvironment(undefined, { locked: false, deploymentMethod: 'AGENT', repository });
+        setEnvironment(undefined, { locked: false, repository });
         await fixture.whenStable();
 
         expect(hint()?.textContent).toContain('No Ansible playbook configured');
@@ -397,7 +372,7 @@ describe('EnvironmentActionsComponent', () => {
       });
 
       it('shows no hint when a playbook location is in effect', async () => {
-        setEnvironment(undefined, { locked: false, deploymentMethod: 'AGENT', effectivePlaybook: playbook, repository });
+        setEnvironment(undefined, { locked: false, effectivePlaybook: playbook, repository });
         await fixture.whenStable();
 
         expect(hint()).toBeNull();

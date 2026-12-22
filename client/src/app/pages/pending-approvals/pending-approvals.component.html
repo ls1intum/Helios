@@ -1,12 +1,12 @@
 <app-page-heading title="Pending deployment approvals">
   <p class="text-sm text-muted-color mt-1">
-    Deployments to protected environments where you're a required reviewer. Approve or decline here — Helios talks to GitHub on your behalf.
+    Deployments to protected environments where you're a required reviewer. Approve or decline here; the Helios Runner starts a deployment once it is approved.
   </p>
 </app-page-heading>
 
 @if (tumLinkRequired()) {
   <div class="flex flex-wrap items-center gap-3 mb-4 p-3 rounded-border border border-surface text-sm">
-    <span class="flex-1 min-w-0">Approving or declining deployments to agent environments requires a linked TUM account.</span>
+    <span class="flex-1 min-w-0">Approving or declining deployments requires a linked TUM account.</span>
     <p-button severity="secondary" size="small" (click)="onLinkTum()">
       <i-tabler name="link" class="w-4 h-4 mr-1.5 shrink-0" />
       <span>Link TUM account</span>
@@ -24,7 +24,6 @@
       <th>Repository</th>
       <th>Triggered by</th>
       <th>Branch / SHA</th>
-      <th>Workflow</th>
       <th>Waiting since</th>
       <th class="text-right">Actions</th>
     </tr>
@@ -46,20 +45,6 @@
         {{ row.sourceBranchName }}
         @if (row.sha) {
           <span class="text-muted-color"> · {{ row.sha.substring(0, 7) }}</span>
-        }
-      </td>
-      <td>
-        @if (row.workflowRunHtmlUrl) {
-          <a
-            [href]="row.workflowRunHtmlUrl"
-            target="_blank"
-            rel="noopener"
-            class="text-primary hover:underline inline-flex items-center gap-1"
-            pTooltip="Open the GitHub workflow run in a new tab"
-          >
-            Run #{{ row.workflowRunId }}
-            <i-tabler name="external-link" class="!size-3" />
-          </a>
         }
       </td>
       <td>
@@ -91,7 +76,7 @@
 
   <ng-template pTemplate="emptymessage">
     <tr>
-      <td colspan="7" class="text-center py-8 text-muted-color">
+      <td colspan="6" class="text-center py-8 text-muted-color">
         @if (pendingQuery.isLoading()) {
           <p-skeleton width="50%" height="1rem" />
         } @else {
@@ -104,14 +89,10 @@
 
 <p-dialog header="Decline this deployment?" [(visible)]="declineDialogVisible" [modal]="true" [closable]="true" [style]="{ width: '32rem' }">
   @if (declineTarget(); as t) {
-    <p class="mb-3 text-sm">
-      Declining will <b>reject the workflow run on GitHub</b> — the deployment will not happen and the run is marked as failed. This affects everyone watching this deployment.
-    </p>
+    <p class="mb-3 text-sm">Declining means <b>the deployment will not happen</b>. This affects everyone watching this deployment.</p>
     <p class="mb-3 text-sm">
       Environment: <b>{{ t.environmentName }}</b> · Repository: {{ t.repositoryNameWithOwner }}
     </p>
-    <label class="text-sm font-medium block mb-1">Optional reason (shown in the GitHub audit comment):</label>
-    <textarea pTextarea class="w-full" [rows]="3" [maxlength]="500" [(ngModel)]="declineComment" placeholder="e.g. wrong branch / not ready"></textarea>
   }
   <ng-template pTemplate="footer">
     <p-button label="Cancel" severity="secondary" (onClick)="declineDialogVisible.set(false)" />

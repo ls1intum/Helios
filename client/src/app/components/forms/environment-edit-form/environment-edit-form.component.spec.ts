@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { ActivatedRoute, provideRouter, Router } from '@angular/router';
-import { EnvironmentDto, WorkflowDto } from '@app/core/modules/openapi';
+import { EnvironmentDto } from '@app/core/modules/openapi';
 import { client } from '@app/core/modules/openapi/client.gen';
 import {
   getAllEnabledEnvironmentsQueryKey,
@@ -10,10 +10,8 @@ import {
   getEnvironmentByIdQueryKey,
   getEnvironmentsByUserLockingQueryKey,
   getGitRepoSettingsQueryKey,
-  getWorkflowsByRepositoryIdQueryKey,
 } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { provideQueryClient, QueryClient } from '@tanstack/angular-query-experimental';
-import { PermissionService } from '@app/core/services/permission.service';
 import { MessageService } from 'primeng/api';
 import { EnvironmentEditFormComponent } from './environment-edit-form.component';
 
@@ -21,21 +19,10 @@ describe('EnvironmentEditFormComponent', () => {
   let fixture: ComponentFixture<EnvironmentEditFormComponent>;
   let queryClient: QueryClient;
   const updateEnvironment = vi.fn();
-  let maintainer: boolean;
   const originalConfig = client.getConfig();
   const navigate = vi.fn();
   const addMessage = vi.fn();
   const parentRoute = {};
-  const workflow = (id: number, name: string, overrides: Partial<WorkflowDto> = {}): WorkflowDto => ({
-    id,
-    name,
-    path: `.github/workflows/${name}`,
-    fileNameWithExtension: name,
-    state: 'ACTIVE',
-    label: 'NONE',
-    ...overrides,
-  });
-  const deploymentWorkflow = workflow(4, 'deploy.yml');
   const environment: EnvironmentDto = {
     id: 7,
     name: 'staging',
@@ -46,8 +33,6 @@ describe('EnvironmentEditFormComponent', () => {
     serverUrl: 'https://staging.example.org',
     description: 'Preview changes',
     installedApps: ['Helios'],
-    requiredPreDeploymentWorkflows: [],
-    deploymentWorkflowBranch: 'main',
   };
 
   beforeEach(async () => {
@@ -60,10 +45,8 @@ describe('EnvironmentEditFormComponent', () => {
         return new Response(JSON.stringify(environment), { headers: { 'Content-Type': 'application/json' } });
       },
     });
-    maintainer = true;
     queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
     queryClient.setQueryData(getEnvironmentByIdQueryKey({ path: { id: 7 } }), environment);
-    queryClient.setQueryData(getWorkflowsByRepositoryIdQueryKey({ path: { repositoryId: 3 } }), [deploymentWorkflow]);
     queryClient.setQueryData(getGitRepoSettingsQueryKey({ path: { repositoryId: 3 } }), {
       playbookRepository: 'ls1intum/artemis-ansible',
       playbookBranch: 'main',
@@ -78,7 +61,6 @@ describe('EnvironmentEditFormComponent', () => {
         provideRouter([]),
         { provide: ActivatedRoute, useValue: { parent: parentRoute } },
         { provide: MessageService, useValue: { add: addMessage } },
-        { provide: PermissionService, useValue: { isAtLeastMaintainer: () => maintainer } },
       ],
     }).compileComponents();
     vi.spyOn(TestBed.inject(Router), 'navigate').mockImplementation(navigate);
@@ -105,52 +87,17 @@ describe('EnvironmentEditFormComponent', () => {
     expect((host().querySelector('#display-name') as HTMLInputElement).value).toBe('Staging server');
     expect((host().querySelector('#server-url') as HTMLInputElement).value).toBe('https://staging.example.org');
     expect((host().querySelector('#description') as HTMLInputElement).value).toBe('Preview changes');
-    expect((host().querySelector('#deployment-workflow-branch') as HTMLInputElement).value).toBe('main');
     expect(saveButton().disabled).toBe(false);
   });
 
-  it('prevents enabling an environment without a workflow and explains how to fix it', async () => {
+  it('should allow enabling an environment without asking for a deployment workflow', async () => {
     (host().querySelector('#enabled input') as HTMLInputElement).click();
-    await fixture.whenStable();
-    expect(saveButton().disabled).toBe(true);
-    expect(host().textContent).toContain('Enabled environments must have a deployment workflow specified.');
-    submit();
-    expect(updateEnvironment).not.toHaveBeenCalled();
-  });
-
-  it('allows enabling once a deployment workflow is selected', async () => {
-    (host().querySelector('#enabled input') as HTMLInputElement).click();
-    await fixture.whenStable();
-    (host().querySelector('#deployment-workflow [role="combobox"]') as HTMLElement).click();
-    await fixture.whenStable();
-    const option = Array.from(document.querySelectorAll('.p-select-option')).find(item => item.textContent?.includes('deploy.yml')) as HTMLElement;
-    expect(option).toBeTruthy();
-    option.click();
     await fixture.whenStable();
     expect(saveButton().disabled).toBe(false);
     expect(host().querySelector('p-message')).toBeNull();
-    expect(fixture.componentInstance.environmentForm.value.deploymentWorkflow).toEqual(deploymentWorkflow);
-  });
-
-  it('allows enabling a Helios Runner environment without a deployment workflow', async () => {
-    fixture.componentInstance.environmentForm.get('deploymentMethod')?.setValue('AGENT');
-    (host().querySelector('#enabled input') as HTMLInputElement).click();
-    await fixture.whenStable();
-    expect(saveButton().disabled).toBe(false);
-    expect(host().textContent).not.toContain('Enabled environments must have a deployment workflow specified.');
     submit();
     await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
-    expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).toEqual(expect.objectContaining({ enabled: true, deploymentMethod: 'AGENT' }));
-  });
-
-  it('keeps the form valid when disabling an environment without a workflow', async () => {
-    const toggle = host().querySelector('#enabled input') as HTMLInputElement;
-    toggle.click();
-    await fixture.whenStable();
-    toggle.click();
-    await fixture.whenStable();
-    expect(saveButton().disabled).toBe(false);
-    expect(host().querySelector('p-message')).toBeNull();
+    expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).toEqual(expect.objectContaining({ enabled: true }));
   });
 
   it('submits edited fields with the selected environment id', async () => {
@@ -161,7 +108,7 @@ describe('EnvironmentEditFormComponent', () => {
     await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
     const request = updateEnvironment.mock.calls[0][0] as Request;
     expect(request.url).toBe('http://localhost/api/environments/7');
-    expect(await request.json()).toEqual(expect.objectContaining({ displayName: 'Shared staging', type: 'STAGING', enabled: false, deploymentWorkflowBranch: 'main' }));
+    expect(await request.json()).toEqual(expect.objectContaining({ displayName: 'Shared staging', type: 'STAGING', enabled: false }));
   });
 
   it('refreshes environment lists, announces success, and returns to the list after saving', async () => {
@@ -203,62 +150,25 @@ describe('EnvironmentEditFormComponent', () => {
     if (explanation) expect(host().textContent).toContain(explanation);
   });
 
-  it('offers only active workflows in filename order, falling back to the workflow name', async () => {
-    queryClient.setQueryData(getWorkflowsByRepositoryIdQueryKey({ path: { repositoryId: 3 } }), [
-      workflow(1, 'Zebra', { fileNameWithExtension: undefined }),
-      workflow(2, 'Build', { fileNameWithExtension: 'aaa.yml' }),
-      workflow(3, 'Disabled', { state: 'DISABLED_MANUALLY' }),
-    ]);
-    await fixture.whenStable();
-    (host().querySelector('#deployment-workflow [role="combobox"]') as HTMLElement).click();
-    await fixture.whenStable();
-    const options = Array.from(document.querySelectorAll('.p-select-option')).map(option => option.textContent?.trim());
-    expect(options).toEqual(['aaa.ymlBuild', 'ZebraZebra']);
-  });
-
   it('updates the form when refreshed environment data arrives', async () => {
     queryClient.setQueryData(getEnvironmentByIdQueryKey({ path: { id: 7 } }), { ...environment, displayName: 'Renamed staging' });
     await fixture.whenStable();
     await vi.waitFor(() => expect((host().querySelector('#display-name') as HTMLInputElement).value).toBe('Renamed staging'));
   });
 
-  describe('deployment method', () => {
-    const optionLabels = async () => {
-      (host().querySelector('#deployment-method [role="combobox"]') as HTMLElement).click();
-      await fixture.whenStable();
-      return Array.from(document.querySelectorAll('.p-select-option')).map(option => option.textContent?.trim());
-    };
-
-    it('shows a select with GitHub + Gateway and Helios Runner for maintainers', async () => {
-      expect(host().querySelector('#deployment-method')).toBeTruthy();
-      expect(await optionLabels()).toEqual(['GitHub + Gateway', 'Helios Runner']);
-    });
-
-    it('preselects the environment method, defaulting to GitHub + Gateway', () => {
-      expect(fixture.componentInstance.environmentForm.value.deploymentMethod).toBe('GITHUB');
-      expect(host().querySelector('#deployment-method')?.textContent).toContain('GitHub + Gateway');
-    });
-
-    it('submits the selected method', async () => {
-      fixture.componentInstance.environmentForm.get('deploymentMethod')!.setValue('AGENT');
-      submit();
-      await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
-      expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).toEqual(expect.objectContaining({ deploymentMethod: 'AGENT' }));
-    });
-
-    it('hides the select for non-maintainers and does not send the method', async () => {
-      maintainer = false;
-      fixture = TestBed.createComponent(EnvironmentEditFormComponent);
-      fixture.componentRef.setInput('repositoryId', 3);
-      fixture.componentRef.setInput('environmentId', 7);
-      fixture.detectChanges();
-      await fixture.whenStable();
-      expect(host().querySelector('#deployment-method')).toBeNull();
-      submit();
-      await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
-      expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).not.toHaveProperty('deploymentMethod');
-    });
+  it('should offer neither a deployment method nor deployment workflow fields', () => {
+    for (const id of ['deployment-method', 'deployment-workflow', 'required-pre-deployment-workflows', 'deployment-workflow-branch']) {
+      expect(host().querySelector(`#${id}`)).toBeNull();
+    }
+    expect(host().textContent).not.toContain('GitHub + Gateway');
   });
+
+  it('should not send the deployment method', async () => {
+    submit();
+    await vi.waitFor(() => expect(updateEnvironment).toHaveBeenCalled());
+    expect(await (updateEnvironment.mock.calls[0][0] as Request).json()).not.toHaveProperty('deploymentMethod');
+  });
+
   describe('playbook override', () => {
     const input = (id: string) => host().querySelector(`#playbook-${id}`) as HTMLInputElement | null;
     const type = (id: string, value: string) => {
@@ -281,13 +191,9 @@ describe('EnvironmentEditFormComponent', () => {
       return (updateEnvironment.mock.calls[0][0] as Request).json();
     };
 
-    it('shows repository, branch and path inputs below the deployment method for maintainers', () => {
-      const method = host().querySelector('#deployment-method');
-      expect(method).toBeTruthy();
+    it('should show repository, branch and path inputs', () => {
       for (const id of ['repository', 'branch', 'path']) {
-        const field = input(id);
-        expect(field).toBeTruthy();
-        expect((method?.compareDocumentPosition(field as Node) ?? 0) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+        expect(input(id)).toBeTruthy();
       }
     });
 
@@ -360,14 +266,6 @@ describe('EnvironmentEditFormComponent', () => {
       await fixture.whenStable();
       expect(saveButton().disabled).toBe(true);
       expect(host().textContent).toContain('Fill in repository, branch and path, or leave repository and path empty to use the project default.');
-      expect(host().textContent).not.toContain('Enabled environments must have a deployment workflow specified.');
-    });
-
-    it('hides the inputs for non-maintainers and does not send the override', async () => {
-      maintainer = false;
-      await recreate(environment);
-      expect(input('repository')).toBeNull();
-      expect(await sentBody()).not.toHaveProperty('playbookOverride');
     });
   });
 });

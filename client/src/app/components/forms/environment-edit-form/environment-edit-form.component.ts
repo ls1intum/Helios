@@ -9,10 +9,9 @@ import {
   getEnvironmentByIdQueryKey,
   getEnvironmentsByUserLockingQueryKey,
   getGitRepoSettingsOptions,
-  getWorkflowsByRepositoryIdOptions,
   updateEnvironmentMutation,
 } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
-import { PlaybookLocationDto, WorkflowDto } from '@app/core/modules/openapi';
+import { EnvironmentDtoWritable, PlaybookLocationDto } from '@app/core/modules/openapi';
 import { injectMutation, injectQuery, QueryClient } from '@tanstack/angular-query-experimental';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExclamationCircle } from 'angular-tabler-icons/icons';
@@ -23,10 +22,8 @@ import { CardModule } from 'primeng/card';
 import { DividerModule } from 'primeng/divider';
 import { InputTextModule } from 'primeng/inputtext';
 import { MessageModule } from 'primeng/message';
-import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import { ToggleSwitch } from 'primeng/toggleswitch';
-import { PermissionService } from '@app/core/services/permission.service';
 
 @Component({
   selector: 'app-environment-edit-form',
@@ -38,7 +35,6 @@ import { PermissionService } from '@app/core/services/permission.service';
     DividerModule,
     ButtonModule,
     MessageModule,
-    MultiSelectModule,
     SelectModule,
     ToggleSwitch,
     TablerIconComponent,
@@ -54,20 +50,16 @@ export class EnvironmentEditFormComponent implements OnInit {
   private router = inject(Router);
   private route = inject(ActivatedRoute);
   private messageService = inject(MessageService);
-  private permissionService = inject(PermissionService);
-
-  /** The deployment method can only be changed by maintainers (the server enforces the same rule). */
-  canEditDeploymentMethod = computed(() => this.permissionService.isAtLeastMaintainer());
 
   repositoryId = input.required<number>();
 
   /** The guide explaining how to write a playbook for the Helios Runner (and set the project default). */
   playbookGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/playbook`);
 
-  /** The project default playbook location, shown as placeholder for the override (maintainers only, like the override). */
+  /** The project default playbook location, shown as placeholder for the override. */
   settingsQuery = injectQuery(() => ({
     ...getGitRepoSettingsOptions({ path: { repositoryId: this.repositoryId() } }),
-    enabled: () => !!this.repositoryId() && this.canEditDeploymentMethod(),
+    enabled: () => !!this.repositoryId(),
   }));
 
   projectDefaultPlaybook = computed(() => {
@@ -112,11 +104,6 @@ export class EnvironmentEditFormComponent implements OnInit {
   environmentId = input<number>(0); // This is the environment id
   environmentForm!: FormGroup;
 
-  deploymentMethods = [
-    { label: 'GitHub + Gateway', value: 'GITHUB' },
-    { label: 'Helios Runner', value: 'AGENT' },
-  ];
-
   environmentTypes = [
     { label: 'None', value: null },
     { label: 'Test', value: 'TEST' },
@@ -131,24 +118,11 @@ export class EnvironmentEditFormComponent implements OnInit {
       name: '',
       type: 'TEST' as const,
       serverUrl: '',
-      deploymentWorkflowBranch: '',
-      requiredPreDeploymentWorkflows: [] as WorkflowDto[],
       description: '',
       installedApps: [] as string[],
       enabled: false,
     },
   }));
-
-  workflowsQuery = injectQuery(() => ({
-    ...getWorkflowsByRepositoryIdOptions({ path: { repositoryId: this.repositoryId() } }),
-    enabled: () => !!this.repositoryId(),
-  }));
-
-  activeWorkflows = computed(() =>
-    (this.workflowsQuery.data() || [])
-      .filter(workflow => workflow.state === 'ACTIVE')
-      .sort((left, right) => (left.fileNameWithExtension || left.name).localeCompare(right.fileNameWithExtension || right.name))
-  );
 
   mutateEnvironment = injectMutation(() => ({
     ...updateEnvironmentMutation(),
@@ -178,13 +152,9 @@ export class EnvironmentEditFormComponent implements OnInit {
       {
         displayName: [environment?.displayName || ''],
         type: [this.environment()?.type || 'TEST'],
-        deploymentMethod: [environment?.deploymentMethod || 'GITHUB'],
-        deploymentWorkflow: [environment?.deploymentWorkflow || null],
-        requiredPreDeploymentWorkflows: [environment?.requiredPreDeploymentWorkflows || []],
         installedApps: [environment?.installedApps || []],
         description: [environment?.description || ''],
         serverUrl: [environment?.serverUrl || ''],
-        deploymentWorkflowBranch: [environment?.deploymentWorkflowBranch || ''],
         enabled: [environment?.enabled || false],
         statusCheckType: [environment?.statusCheckType || null],
         statusUrl: [environment?.statusUrl || ''],
@@ -193,7 +163,7 @@ export class EnvironmentEditFormComponent implements OnInit {
         playbookOverride: this.formBuilder.group(playbookOverrideFormValue(environment?.playbookOverride)),
       },
       {
-        validators: [requireWorkflowWhenEnabledValidator, completePlaybookOverrideValidator],
+        validators: [completePlaybookOverrideValidator],
       }
     );
   }
@@ -213,28 +183,17 @@ export class EnvironmentEditFormComponent implements OnInit {
 
   submitForm = () => {
     if (this.environmentForm && this.environmentForm.valid) {
-      const { deploymentMethod, playbookOverride, ...rest } = this.environmentForm.value;
+      const playbookOverride: PlaybookOverrideFormValue = this.environmentForm.value.playbookOverride;
       // Repository and path empty clears the override, sent as all three empty; the Helios server
       // rejects any other partial location.
       const override: PlaybookLocationDto = isBlankPlaybookOverride(playbookOverride)
         ? { repository: '', branch: '', path: '' }
         : { repository: playbookOverride.repository.trim(), branch: playbookOverride.branch.trim(), path: playbookOverride.path.trim() };
-      this.mutateEnvironment.mutate({
-        path: { id: this.environmentId() },
-        body: this.canEditDeploymentMethod() ? { ...rest, deploymentMethod, playbookOverride: override } : rest,
-      });
+      const body: EnvironmentDtoWritable = Object.assign({}, this.environmentForm.value, { playbookOverride: override });
+      this.mutateEnvironment.mutate({ path: { id: this.environmentId() }, body });
     }
   };
 }
-
-/** Enabled GitHub environments need a deployment workflow; Helios Runner (AGENT) environments run a playbook instead. */
-export const requireWorkflowWhenEnabledValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
-  const enabled = control.get('enabled')?.value;
-  const deploymentWorkflow = control.get('deploymentWorkflow')?.value;
-  const usesGitHub = control.get('deploymentMethod')?.value !== 'AGENT';
-
-  return enabled && usesGitHub && !deploymentWorkflow ? { requireWorkflowWhenEnabled: true } : null;
-};
 
 type PlaybookOverrideFormValue = { repository: string; branch: string; path: string };
 

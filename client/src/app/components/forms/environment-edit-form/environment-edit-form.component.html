@@ -24,107 +24,39 @@
                 <p-select id="type" formControlName="type" [options]="environmentTypes" placeholder="Select Environment Type" [style]="{ width: '100%' }"></p-select>
               </div>
 
-              @if (canEditDeploymentMethod()) {
-                <div class="flex flex-col gap-2">
-                  <label for="deployment-method">Deployment Method</label>
-                  <span class="text-sm text-muted-color">
-                    GitHub + Gateway runs the deployment workflow in GitHub. Helios Runner deploys through a Helios agent inside the internal network, which runs Ansible against
-                    the servers, and shows its live log in Helios.
-                  </span>
-                  <p-select id="deployment-method" [options]="deploymentMethods" optionLabel="label" optionValue="value" formControlName="deploymentMethod"></p-select>
-                </div>
-
-                <div class="flex flex-col gap-2" formGroupName="playbookOverride">
-                  <span class="font-medium">Ansible Playbook</span>
-                  <span class="text-sm text-muted-color">
-                    The playbook the Helios Runner runs for this environment. Leave repository and path empty to use the project default.
-                    <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2" data-testid="playbook-guide-link">How to set up a playbook</a>
-                  </span>
-                  <label for="playbook-repository">Repository</label>
-                  <input pInputText id="playbook-repository" type="text" formControlName="repository" [placeholder]="projectDefaultPlaybook()?.repository ?? 'owner/repository'" />
-                  <label for="playbook-branch">Branch</label>
-                  <input pInputText id="playbook-branch" type="text" formControlName="branch" [placeholder]="projectDefaultPlaybook()?.branch ?? 'main'" />
-                  <label for="playbook-path">Path</label>
-                  <input pInputText id="playbook-path" type="text" formControlName="path" [placeholder]="projectDefaultPlaybook()?.path ?? 'playbooks/deploy.yml'" />
-                  <div class="flex items-center justify-between gap-2">
-                    @if (usesProjectDefaultPlaybook()) {
-                      <span class="text-sm text-muted-color">
-                        @if (projectDefaultPlaybook()) {
-                          Uses the project default
-                        } @else {
-                          No project default is set, so Helios Runner deployments of this environment cannot start until a playbook is configured.
-                        }
-                      </span>
-                    } @else {
-                      <span class="text-sm text-muted-color">Overrides the project default</span>
-                      <p-button
-                        label="Use project default"
-                        severity="secondary"
-                        [text]="true"
-                        size="small"
-                        (onClick)="useProjectDefaultPlaybook()"
-                        data-testid="playbook-use-default"
-                      />
-                    }
-                  </div>
-                </div>
-              }
-
-              <div class="flex flex-col gap-2">
-                <label for="deployment-workflow">Deployment Workflow</label>
-                <span class="text-sm text-muted-color"> Select a workflow to deploy to this environment. (Only active workflows are shown.) </span>
-                <p-select
-                  id="deployment-workflow"
-                  formControlName="deploymentWorkflow"
-                  [options]="activeWorkflows()"
-                  dataKey="id"
-                  optionLabel="fileNameWithExtension"
-                  placeholder="Select a Deployment Workflow"
-                  [style]="{ width: '100%' }"
-                  [disabled]="workflowsQuery.isLoading()"
-                  [class]="environmentForm.hasError('requireWorkflowWhenEnabled') ? 'ng-dirty ng-invalid' : ''"
-                >
-                  <ng-template #selectedItem let-workflow>
-                    <div class="flex items-center gap-2">
-                      <span>{{ workflow.fileNameWithExtension || workflow.name }}</span>
-                    </div>
-                  </ng-template>
-                  <ng-template let-workflow #item>
-                    <div class="flex items-center gap-2">
-                      <span class="font-semibold">{{ workflow.fileNameWithExtension || workflow.name }}</span>
-                      <span>{{ workflow.name }}</span>
-                    </div>
-                  </ng-template>
-                </p-select>
-                @if (workflowsQuery.isLoading()) {
-                  <span class="text-sm text-muted-color">Loading workflows...</span>
-                }
-              </div>
-
-              <div class="flex flex-col gap-2">
-                <label for="required-pre-deployment-workflows">Required Pre-Deployment Workflows</label>
+              <div class="flex flex-col gap-2" formGroupName="playbookOverride">
+                <span class="font-medium">Ansible Playbook</span>
                 <span class="text-sm text-muted-color">
-                  Helios checks only these workflows for the exact branch and commit being deployed. This version warns but does not block deployment.
+                  The playbook the Helios Runner runs for this environment. Leave repository and path empty to use the project default.
+                  <a [routerLink]="playbookGuideLink()" class="underline underline-offset-2" data-testid="playbook-guide-link">How to set up a playbook</a>
                 </span>
-                <p-multiselect
-                  id="required-pre-deployment-workflows"
-                  formControlName="requiredPreDeploymentWorkflows"
-                  [options]="activeWorkflows()"
-                  dataKey="id"
-                  optionLabel="fileNameWithExtension"
-                  placeholder="Select workflows to verify before deploy"
-                  [filter]="true"
-                  [showToggleAll]="false"
-                  display="chip"
-                  [disabled]="workflowsQuery.isLoading()"
-                ></p-multiselect>
-                <span class="text-sm text-muted-color">Do not include the deployment workflow itself in this list.</span>
-              </div>
-
-              <div class="flex flex-col gap-2">
-                <label for="deployment-workflow-branch">Deployment Workflow Branch</label>
-                <span class="text-sm text-muted-color"> Optional. If set, workflows will be triggered from this branch instead of the branch being deployed. </span>
-                <input pInputText id="deployment-workflow-branch" type="text" formControlName="deploymentWorkflowBranch" placeholder="Leave empty to use deployment branch" />
+                <label for="playbook-repository">Repository</label>
+                <input pInputText id="playbook-repository" type="text" formControlName="repository" [placeholder]="projectDefaultPlaybook()?.repository ?? 'owner/repository'" />
+                <label for="playbook-branch">Branch</label>
+                <input pInputText id="playbook-branch" type="text" formControlName="branch" [placeholder]="projectDefaultPlaybook()?.branch ?? 'main'" />
+                <label for="playbook-path">Path</label>
+                <input pInputText id="playbook-path" type="text" formControlName="path" [placeholder]="projectDefaultPlaybook()?.path ?? 'playbooks/deploy.yml'" />
+                <div class="flex items-center justify-between gap-2">
+                  @if (usesProjectDefaultPlaybook()) {
+                    <span class="text-sm text-muted-color">
+                      @if (projectDefaultPlaybook()) {
+                        Uses the project default
+                      } @else {
+                        No project default is set, so this environment cannot be deployed until a playbook is configured.
+                      }
+                    </span>
+                  } @else {
+                    <span class="text-sm text-muted-color">Overrides the project default</span>
+                    <p-button
+                      label="Use project default"
+                      severity="secondary"
+                      [text]="true"
+                      size="small"
+                      (onClick)="useProjectDefaultPlaybook()"
+                      data-testid="playbook-use-default"
+                    />
+                  }
+                </div>
               </div>
 
               <div class="flex flex-col gap-2">
@@ -234,14 +166,6 @@
       </p-card>
 
       <!-- Cross-field validation error message -->
-      @if (environmentForm.hasError('requireWorkflowWhenEnabled')) {
-        <p-message severity="error">
-          <ng-template #icon>
-            <i-tabler name="exclamation-circle" />
-          </ng-template>
-          <span class="ml-2">Enabled environments must have a deployment workflow specified.</span>
-        </p-message>
-      }
       @if (environmentForm.hasError('incompletePlaybookOverride')) {
         <p-message severity="error">
           <ng-template #icon>

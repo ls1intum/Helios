@@ -49,12 +49,8 @@ import type {
   GetCommitByRepositoryIdAndNameResponses,
   GetDeploymentByIdData,
   GetDeploymentByIdResponses,
-  GetDeploymentReadinessData,
-  GetDeploymentReadinessResponses,
   GetDeploymentsByEnvironmentIdData,
   GetDeploymentsByEnvironmentIdResponses,
-  GetDeploymentWorkflowConfigData,
-  GetDeploymentWorkflowConfigResponses,
   GetEnvironmentByIdData,
   GetEnvironmentByIdResponses,
   GetEnvironmentReviewersData,
@@ -161,8 +157,6 @@ import type {
   UpdateWorkflowGroupsResponses,
   UpdateWorkflowLabelData,
   UpdateWorkflowLabelResponses,
-  UpsertDeploymentWorkflowConfigData,
-  UpsertDeploymentWorkflowConfigResponses,
 } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
@@ -184,26 +178,6 @@ export const updateWorkflowLabel = <ThrowOnError extends boolean = false>(
 ): RequestResult<UpdateWorkflowLabelResponses, unknown, ThrowOnError> =>
   (options.client ?? client).put<UpdateWorkflowLabelResponses, unknown, ThrowOnError>({
     url: '/api/workflows/{workflowId}/label',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-  });
-
-export const getDeploymentWorkflowConfig = <ThrowOnError extends boolean = false>(
-  options: Options<GetDeploymentWorkflowConfigData, ThrowOnError>
-): RequestResult<GetDeploymentWorkflowConfigResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).get<GetDeploymentWorkflowConfigResponses, unknown, ThrowOnError>({
-    url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config',
-    ...options,
-  });
-
-export const upsertDeploymentWorkflowConfig = <ThrowOnError extends boolean = false>(
-  options: Options<UpsertDeploymentWorkflowConfigData, ThrowOnError>
-): RequestResult<UpsertDeploymentWorkflowConfigResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).put<UpsertDeploymentWorkflowConfigResponses, unknown, ThrowOnError>({
-    url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config',
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -591,11 +565,6 @@ export const getEnvironmentReviewers = <ThrowOnError extends boolean = false>(
   options: Options<GetEnvironmentReviewersData, ThrowOnError>
 ): RequestResult<GetEnvironmentReviewersResponses, unknown, ThrowOnError> =>
   (options.client ?? client).get<GetEnvironmentReviewersResponses, unknown, ThrowOnError>({ url: '/api/environments/{environmentId}/reviewers', ...options });
-
-export const getDeploymentReadiness = <ThrowOnError extends boolean = false>(
-  options: Options<GetDeploymentReadinessData, ThrowOnError>
-): RequestResult<GetDeploymentReadinessResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).get<GetDeploymentReadinessResponses, unknown, ThrowOnError>({ url: '/api/environments/{environmentId}/deployment-readiness', ...options });
 
 export const getEnvironmentsByUserLocking = <ThrowOnError extends boolean = false>(
   options?: Options<GetEnvironmentsByUserLockingData, ThrowOnError>

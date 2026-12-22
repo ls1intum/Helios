@@ -11,9 +11,14 @@ const AGENT_CANCELLABLE_STATES = new Set<DeploymentState>(['REQUESTED', 'QUEUED'
 /** States in which a Helios Runner deployment is finished (or its outcome unknown) and its log no longer changes. */
 const TERMINAL_STATES = new Set<DeploymentState>(['SUCCESS', 'ERROR', 'FAILURE', 'INACTIVE', 'CANCELLED', 'UNKNOWN']);
 
-/** Whether the latest deployment of the environment is run by the Helios Runner (a Helios-native deployment record). */
-export function isAgentDeployment(environment: Pick<EnvironmentDto, 'deploymentMethod' | 'latestDeployment'>): boolean {
-  return environment.deploymentMethod === 'AGENT' && environment.latestDeployment?.type === 'HELIOS';
+/**
+ * Whether the latest deployment of the environment was run by the Helios Runner, so it has a log and can be cancelled by its
+ * Helios deployment id. Every new deployment is; historical deployments of the retired GitHub method are not: they either come
+ * from GitHub (type GITHUB) or carry the link of the GitHub workflow run Helios started.
+ */
+export function isAgentDeployment(environment: Pick<EnvironmentDto, 'latestDeployment'>): boolean {
+  const deployment = environment.latestDeployment;
+  return deployment?.type === 'HELIOS' && !deployment.workflowRunHtmlUrl;
 }
 
 export function isAgentCancellable(deployment: EnvironmentDeployment | undefined): boolean {
@@ -25,6 +30,6 @@ export function isTerminalDeploymentState(state: EnvironmentDeployment['state'] 
 }
 
 /** The Helios Runner is known to be unreachable for this environment. */
-export function isAgentOffline(environment: Pick<EnvironmentDto, 'deploymentMethod' | 'agentOnline'>): boolean {
-  return environment.deploymentMethod === 'AGENT' && environment.agentOnline === false;
+export function isAgentOffline(environment: Pick<EnvironmentDto, 'agentOnline'>): boolean {
+  return environment.agentOnline === false;
 }

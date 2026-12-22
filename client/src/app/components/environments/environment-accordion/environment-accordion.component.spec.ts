@@ -40,6 +40,7 @@ class AccordionHostComponent {
     serverUrl: 'staging.example.org',
     installedApps: ['Helios', 'Artemis'],
     repository: { id: 3, name: 'Helios', nameWithOwner: 'org/Helios', htmlUrl: '', updatedAt: '' },
+    effectivePlaybook: { repository: 'org/ansible', branch: 'main', path: 'deploy.yml' },
   });
   lockedByMe = signal(false);
   deploy = vi.fn();
@@ -191,7 +192,7 @@ describe('EnvironmentAccordionComponent', () => {
     expect(tag.querySelector('i-tabler[name="tag"]')).toBeNull();
   });
 
-  describe('Helios Runner environments', () => {
+  describe('Helios Runner', () => {
     const agentDeployment = { id: 12, type: 'HELIOS' as const, state: 'IN_PROGRESS' as const, ref: 'main' };
 
     const originalConfig = client.getConfig();
@@ -204,40 +205,38 @@ describe('EnvironmentAccordionComponent', () => {
     afterEach(() => client.setConfig({ baseUrl: originalConfig.baseUrl, fetch: originalConfig.fetch }));
 
     it.each([
-      ['AGENT', false, true],
-      ['AGENT', true, false],
-      ['AGENT', undefined, false],
-      ['GITHUB', false, false],
-      [undefined, false, false],
-    ] as const)('shows the "Agent offline" tag only for an AGENT environment with agentOnline=false (%s, %s)', async (deploymentMethod, agentOnline, shown) => {
-      await updateEnvironment({ deploymentMethod, agentOnline });
+      [false, true],
+      [true, false],
+      [undefined, false],
+    ] as const)('should show the "Agent offline" tag only when agentOnline is false (%s)', async (agentOnline, shown) => {
+      await updateEnvironment({ agentOnline });
       expect(host().textContent?.includes('Agent offline')).toBe(shown);
     });
 
     it('shows the live log for agent deployments to users with write permission', async () => {
-      await updateEnvironment({ deploymentMethod: 'AGENT', latestDeployment: agentDeployment });
+      await updateEnvironment({ latestDeployment: agentDeployment });
       await vi.waitFor(() => expect(host().textContent).toContain('agent output line'));
       expect(host().querySelector('app-agent-log')).toBeTruthy();
     });
 
     it('hides the log panel without write permission', async () => {
       canWrite = false;
-      await updateEnvironment({ deploymentMethod: 'AGENT', latestDeployment: agentDeployment });
+      await updateEnvironment({ latestDeployment: agentDeployment });
       expect(host().querySelector('app-agent-log')).toBeNull();
     });
 
-    it.each([
-      ['AGENT', false],
-      ['GITHUB', true],
-      [undefined, true],
-    ] as const)('shows the GitHub workflow job status only for GitHub environments (%s)', async (deploymentMethod, shown) => {
+    it('should render a historical GitHub-dispatched deployment without workflow jobs, GitHub run link or log', async () => {
       const githubRun = { id: 13, type: 'HELIOS' as const, state: 'FAILURE' as const, ref: 'main', workflowRunHtmlUrl: 'https://github.com/ls1intum/repo/actions/runs/42' };
-      await updateEnvironment({ deploymentMethod, latestDeployment: githubRun });
-      expect(!!host().querySelector('app-workflow-jobs-status')).toBe(shown);
+      await updateEnvironment({ latestDeployment: githubRun });
+      expect(host().querySelector('app-deployment-stepper')).toBeTruthy();
+      expect(host().querySelector('app-workflow-jobs-status')).toBeNull();
+      expect(host().querySelector('app-github-link-button')).toBeNull();
+      expect(host().querySelector('app-agent-log')).toBeNull();
     });
 
-    it('does not show the log panel for GitHub deployments', async () => {
-      await updateEnvironment({ deploymentMethod: 'GITHUB', latestDeployment: agentDeployment });
+    it('should render a historical deployment ingested from GitHub without a log', async () => {
+      await updateEnvironment({ latestDeployment: { id: 14, type: 'GITHUB', state: 'SUCCESS', ref: 'main' } });
+      expect(host().textContent).toContain('main');
       expect(host().querySelector('app-agent-log')).toBeNull();
     });
   });

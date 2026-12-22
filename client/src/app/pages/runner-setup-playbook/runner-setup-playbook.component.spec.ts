@@ -27,7 +27,6 @@ describe('RunnerSetupPlaybookComponent', () => {
     {
       id: 1,
       name: 'test1.example.org',
-      deploymentMethod: 'AGENT',
       effectivePlaybook: { repository: 'example-org/deployment', branch: 'main', path: 'playbooks/deploy.yml' },
       effectivePlaybookIsDefault: true,
     },
@@ -35,12 +34,11 @@ describe('RunnerSetupPlaybookComponent', () => {
       id: 2,
       name: 'staging.example.org',
       displayName: 'Staging',
-      deploymentMethod: 'AGENT',
       playbookOverride: { repository: 'example-org/staging-deployment', branch: 'release', path: 'staging.yml' },
       effectivePlaybook: { repository: 'example-org/staging-deployment', branch: 'release', path: 'staging.yml' },
       effectivePlaybookIsDefault: false,
     },
-    { id: 3, name: 'preview.example.org', deploymentMethod: 'GITHUB' },
+    { id: 3, name: 'preview.example.org' },
   ];
 
   beforeEach(async () => {
@@ -186,6 +184,12 @@ describe('RunnerSetupPlaybookComponent', () => {
     expect(row(3).textContent).toContain('Not set');
     expect(row(1).querySelector('a[href="/repo/3/environment/1/edit"]')).toBeTruthy();
     expect(host().querySelector('[data-testid="playbook-override-note"]')?.textContent).toContain('is set on its edit page');
+  });
+
+  it('should not show a deployment method column', () => {
+    const headers = Array.from(host().querySelectorAll('th')).map(th => th.textContent?.trim());
+    expect(headers).not.toContain('Deployment Method');
+    expect(host().textContent).not.toContain('GitHub + Gateway');
   });
 
   it('does not send non-admins to the admin-only environment edit page', async () => {

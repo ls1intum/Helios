@@ -40,13 +40,6 @@
                 {{ environment().latestDeployment?.updatedAt || '' | timeAgo }}
               </span>
             }
-            @if (environment().latestDeployment?.workflowRunHtmlUrl && environment().latestDeployment?.workflowRunHtmlUrl !== '') {
-              <app-github-link-button
-                [url]="$safeNavigationMigration(environment().latestDeployment?.workflowRunHtmlUrl)"
-                buttonClass="p-1 leading-none"
-                tooltip="View Workflow Run in GitHub"
-              />
-            }
             <app-deployment-state-tag [state]="deployment.state" [deployment]="deployment" />
 
             <!-- Branch, or a version tag (tags have no branch page to link to) -->
@@ -132,11 +125,7 @@
         @if (showLatestDeployment()) {
           <!-- Direct use of deployment stepper -->
           <div class="grow">
-            <app-deployment-stepper [deployment]="environment().latestDeployment" [agent]="environment().deploymentMethod === 'AGENT'" class="w-full" />
-
-            @if (showWorkflowJobs()) {
-              <app-workflow-jobs-status [latestDeployment]="environment().latestDeployment" />
-            }
+            <app-deployment-stepper [deployment]="environment().latestDeployment" class="w-full" />
 
             @if (showAgentLog() && latestDeploymentId(); as deploymentId) {
               <app-agent-log [heliosDeploymentId]="deploymentId" [state]="environment().latestDeployment?.state" />

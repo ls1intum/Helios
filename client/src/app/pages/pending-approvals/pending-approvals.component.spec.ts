@@ -25,7 +25,6 @@ describe('PendingApprovalsComponent', () => {
   const row = {
     approvalRequestId: 31,
     deploymentId: 9524,
-    workflowRunId: 29863493883,
     environmentName: 'test-server-7',
     repositoryNameWithOwner: 'ls1intum/Helios',
     requestedAt: '2026-07-21T10:00:00Z',
@@ -82,8 +81,17 @@ describe('PendingApprovalsComponent', () => {
     expect(linkTumButton()).toBeNull();
   });
 
+  it('should list the deployment without a GitHub workflow run column', async () => {
+    await fixture.whenStable();
+    const host = fixture.nativeElement as HTMLElement;
+    const headers = Array.from(host.querySelectorAll('th')).map(th => th.textContent?.trim());
+    expect(headers).toEqual(['Environment', 'Repository', 'Triggered by', 'Branch / SHA', 'Waiting since', 'Actions']);
+    expect(host.textContent).toContain('test-server-7');
+    expect(host.textContent).not.toContain('Run #');
+  });
+
   it('shows one informational notice with the server message when the request is no longer actionable', async () => {
-    const message = 'This deployment is no longer waiting for approval on GitHub.';
+    const message = 'This deployment is no longer waiting for approval.';
     respondWith(fetchMock, 409, { status: 409, message });
 
     await fixture.componentInstance.approveMutation.mutateAsync(9524).catch(() => undefined);
@@ -93,10 +101,10 @@ describe('PendingApprovalsComponent', () => {
   });
 
   it('shows one error with the server message for any other failure', async () => {
-    const message = 'GitHub refused your decision even though the deployment is still waiting.';
-    respondWith(fetchMock, 502, { status: 502, message });
+    const message = 'Helios could not record your decision.';
+    respondWith(fetchMock, 500, { status: 500, message });
 
-    await fixture.componentInstance.declineMutation.mutateAsync({ deploymentId: 9524, comment: null }).catch(() => undefined);
+    await fixture.componentInstance.declineMutation.mutateAsync(9524).catch(() => undefined);
 
     expect(add).toHaveBeenCalledTimes(1);
     expect(add).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', summary: 'Decline failed', detail: message }));
