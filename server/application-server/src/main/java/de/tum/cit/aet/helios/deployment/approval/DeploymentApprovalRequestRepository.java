@@ -2,8 +2,6 @@ package de.tum.cit.aet.helios.deployment.approval;
 
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import jakarta.persistence.LockModeType;
-import java.time.OffsetDateTime;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,8 +22,8 @@ public interface DeploymentApprovalRequestRepository
 
   /**
    * Take a pessimistic write lock on the deployment-approval row for the given reviewer. Used to
-   * serialise approve/decline transactions for a single (deployment, reviewer) pair so the GitHub
-   * call is not duplicated by concurrent clicks.
+   * serialise approve/decline transactions for a single (deployment, reviewer) pair so concurrent
+   * clicks are not recorded twice.
    */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query(
@@ -57,45 +55,20 @@ public interface DeploymentApprovalRequestRepository
       @Param("state") DeploymentApprovalRequest.State state);
 
   /**
-   * Outstanding requests for a reviewer across multiple states, used by the in-app
-   * pending-approvals list so it can surface both {@code PENDING} rows and {@code FAILED_AT_GITHUB}
-   * rows. The latter represent a click that reached Helios but failed at GitHub (transient 5xx,
-   * token exchange); they must reappear in the list so the reviewer can retry — otherwise the queue
-   * looks empty while the deployment is still waiting on GitHub. Same join-fetch as
-   * {@link #findByReviewerAndState} to keep the DTO mapping free of N+1 queries.
-   */
-  @Query(
-      "select r from DeploymentApprovalRequest r "
-          + "join fetch r.heliosDeployment d "
-          + "left join fetch d.creator "
-          + "join fetch d.environment e "
-          + "join fetch e.repository "
-          + "where r.reviewer.id = :reviewerId and r.state in :states "
-          + "and r.createdAt >= :notBefore "
-          + "order by r.createdAt desc")
-  List<DeploymentApprovalRequest> findByReviewerAndStateIn(
-      @Param("reviewerId") Long reviewerId,
-      @Param("states") Collection<DeploymentApprovalRequest.State> states,
-      @Param("notBefore") OffsetDateTime notBefore);
-
-  /**
-   * Flips every still-open request created before {@code cutoff} to {@code EXPIRED}. Such a
-   * deployment has outlived GitHub's approval window and can no longer be decided, so the row is
-   * archived instead of staying in the reviewer's list forever.
+   * Attaches requests stored only by login to the reviewer's user row. Agent deployments record a
+   * request for a required reviewer who has not signed in to Helios yet without a user; once they
+   * have one, this makes those requests part of their pending-approvals list.
    *
-   * @return the number of rows archived
+   * @return the number of requests attached
    */
   @Modifying
   @Query(
-      "update DeploymentApprovalRequest r set r.state = :expired, r.respondedAt = :now, "
-          + "r.failureReason = :reason "
-          + "where r.state in :openStates and r.createdAt < :cutoff")
-  int expireOpenRequestsCreatedBefore(
-      @Param("cutoff") OffsetDateTime cutoff,
-      @Param("now") OffsetDateTime now,
-      @Param("reason") String reason,
-      @Param("expired") DeploymentApprovalRequest.State expired,
-      @Param("openStates") Collection<DeploymentApprovalRequest.State> openStates);
+      value =
+          "update deployment_approval_request set reviewer_id = :reviewerId "
+              + "where reviewer_id is null and lower(reviewer_login) = lower(:login)",
+      nativeQuery = true)
+  int attachUnassignedToReviewer(
+      @Param("reviewerId") Long reviewerId, @Param("login") String login);
 
   long countByReviewerIdAndState(Long reviewerId, DeploymentApprovalRequest.State state);
 }

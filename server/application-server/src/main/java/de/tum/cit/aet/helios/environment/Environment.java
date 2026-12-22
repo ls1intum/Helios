@@ -5,7 +5,6 @@ import de.tum.cit.aet.helios.environment.status.EnvironmentStatus;
 import de.tum.cit.aet.helios.environment.status.StatusCheckType;
 import de.tum.cit.aet.helios.filters.RepositoryFilterEntity;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.Workflow;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -16,8 +15,6 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
-import jakarta.persistence.JoinTable;
-import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderBy;
@@ -134,9 +131,6 @@ public class Environment extends RepositoryFilterEntity {
   @Column(name = "lock_reservation_expires_at")
   private OffsetDateTime lockReservationExpiresAt;
 
-  @Column(name = "deployment_workflow_branch")
-  private String deploymentWorkflowBranch;
-
   public Optional<EnvironmentStatus> getLatestStatus() {
     return statusHistory.stream().findFirst();
   }
@@ -155,17 +149,38 @@ public class Environment extends RepositoryFilterEntity {
     PRODUCTION
   }
 
-  @ManyToOne(fetch = FetchType.EAGER)
-  @JoinColumn(name = "deployment_workflow_id")
-  private Workflow deploymentWorkflow;
+  @Column(name = "deployment_method", nullable = false, length = 20)
+  @Enumerated(EnumType.STRING)
+  private DeploymentMethod deploymentMethod = DeploymentMethod.AGENT;
 
-  @ManyToMany(fetch = FetchType.LAZY)
-  @JoinTable(
-      name = "environment_required_pre_deployment_workflow",
-      joinColumns = @JoinColumn(name = "environment_id"),
-      inverseJoinColumns = @JoinColumn(name = "workflow_id"))
-  @ToString.Exclude
-  private List<Workflow> requiredPreDeploymentWorkflows = new ArrayList<>();
+  /** How deployments to this environment are executed; every environment uses the Helios Runner. */
+  public enum DeploymentMethod {
+    /**
+     * GitHub workflow plus gateway, retired in Helios 2.0.0. Kept only so historical deployments
+     * still load; nothing creates it anymore.
+     */
+    GITHUB,
+    /** Helios Runner agent (UI label "Helios Runner"). */
+    AGENT
+  }
+
+  // Helios Runner playbook override (all set or all null); when null the project default applies.
+  @Column(name = "playbook_repository", length = 200)
+  private String playbookRepository;
+
+  @Column(name = "playbook_branch")
+  private String playbookBranch;
+
+  @Column(name = "playbook_path", length = 500)
+  private String playbookPath;
+
+  /** The playbook override of this environment, if set. */
+  public Optional<PlaybookLocation> getPlaybookOverride() {
+    if (playbookRepository == null || playbookBranch == null || playbookPath == null) {
+      return Optional.empty();
+    }
+    return Optional.of(new PlaybookLocation(playbookRepository, playbookBranch, playbookPath));
+  }
 
   // Missing properties
   // nodeId --> GraphQl ID

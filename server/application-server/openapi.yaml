@@ -37,61 +37,6 @@ paths:
       responses:
         "200":
           description: OK
-  /api/settings/{repositoryId}/workflows/{workflowId}/deployment-config:
-    get:
-      tags:
-      - git-repo-settings-controller
-      operationId: getDeploymentWorkflowConfig
-      parameters:
-      - name: repositoryId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: workflowId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
-    put:
-      tags:
-      - git-repo-settings-controller
-      operationId: upsertDeploymentWorkflowConfig
-      parameters:
-      - name: repositoryId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: workflowId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
-        required: true
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DeploymentWorkflowConfigDto"
   /api/settings/{repositoryId}/settings:
     get:
       tags:
@@ -258,6 +203,48 @@ paths:
             application/json:
               schema:
                 type: object
+  /api/agents/{id}/environments:
+    put:
+      tags:
+      - agent-admin-controller
+      operationId: assignEnvironments
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignEnvironmentsRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+  /api/agents/{id}/enabled:
+    put:
+      tags:
+      - agent-admin-controller
+      operationId: setEnabled
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetEnabledRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
   /api/workflows/runs/{runId}/rerun:
     post:
       tags:
@@ -589,6 +576,117 @@ paths:
       responses:
         "200":
           description: OK
+  /api/agents:
+    get:
+      tags:
+      - agent-admin-controller
+      operationId: list
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AgentDto"
+    post:
+      tags:
+      - agent-admin-controller
+      operationId: create
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAgentRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateAgentResponse"
+  /api/agent/register:
+    post:
+      tags:
+      - agent-controller
+      operationId: register
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResult"
+  /api/agent/poll:
+    post:
+      tags:
+      - agent-controller
+      operationId: poll
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDto"
+  /api/agent/jobs/{id}/status:
+    post:
+      tags:
+      - agent-controller
+      operationId: status
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobStatusRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelFlagResponse"
+  /api/agent/jobs/{id}/log:
+    post:
+      tags:
+      - agent-controller
+      operationId: log
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/JobLogRequest"
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelFlagResponse"
   /status/health:
     get:
       tags:
@@ -809,6 +907,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GitHubRepositoryRoleDto"
+  /api/user-permissions/tum:
+    get:
+      tags:
+      - user-permissions-controller
+      operationId: getTumIdentityStatus
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TumIdentityStatusDto"
   /api/settings/{repositoryId}/groups:
     get:
       tags:
@@ -1114,35 +1224,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EnvironmentReviewersDto"
-  /api/environments/{environmentId}/deployment-readiness:
-    get:
-      tags:
-      - environment-controller
-      operationId: getDeploymentReadiness
-      parameters:
-      - name: environmentId
-        in: path
-        required: true
-        schema:
-          type: integer
-          format: int64
-      - name: branch
-        in: query
-        required: true
-        schema:
-          type: string
-      - name: sha
-        in: query
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/EnvironmentDeploymentReadinessDto"
   /api/environments/userLocking:
     get:
       tags:
@@ -1324,6 +1405,25 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/PendingApprovalDto"
+  /api/deployments/helios/{id}/log:
+    get:
+      tags:
+      - deployment-controller
+      operationId: getAgentDeploymentLog
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeploymentLogResponse"
   /api/deployments/environment/{environmentId}:
     get:
       tags:
@@ -1483,14 +1583,6 @@ paths:
           description: OK
 components:
   schemas:
-    DeploymentWorkflowConfigDto:
-      type: object
-      properties:
-        workflowId:
-          type: integer
-          format: int64
-        deployJobName:
-          type: string
     GitRepoSettingsDto:
       type: object
       properties:
@@ -1503,6 +1595,12 @@ components:
         lockReservationThreshold:
           type: integer
           format: int64
+        playbookRepository:
+          type: string
+        playbookBranch:
+          type: string
+        playbookPath:
+          type: string
     WorkflowGroupDto:
       type: object
       properties:
@@ -1664,15 +1762,20 @@ components:
           enum:
           - GITHUB
           - HELIOS
+        agentDeployment:
+          type: boolean
         estimatedPreDeployDurationSeconds:
           type: integer
           format: int32
         estimatedDeployDurationSeconds:
           type: integer
           format: int32
+        cancelRequested:
+          type: boolean
         timer:
           $ref: "#/components/schemas/DeploymentTimerDto"
       required:
+      - agentDeployment
       - id
       - type
     EnvironmentDto:
@@ -1717,12 +1820,6 @@ components:
           - PUSH_UPDATE
         statusUrl:
           type: string
-        deploymentWorkflowBranch:
-          type: string
-        requiredPreDeploymentWorkflows:
-          type: array
-          items:
-            $ref: "#/components/schemas/WorkflowDto"
         latestDeployment:
           $ref: "#/components/schemas/EnvironmentDeployment"
         latestStatus:
@@ -1738,8 +1835,6 @@ components:
           - TEST
           - STAGING
           - PRODUCTION
-        deploymentWorkflow:
-          $ref: "#/components/schemas/WorkflowDto"
         lockExpirationThreshold:
           type: integer
           format: int64
@@ -1752,6 +1847,20 @@ components:
         lockReservationWillExpireAt:
           type: string
           format: date-time
+        deploymentMethod:
+          type: string
+          enum:
+          - GITHUB
+          - AGENT
+          readOnly: true
+        agentOnline:
+          type: boolean
+        playbookOverride:
+          $ref: "#/components/schemas/PlaybookLocationDto"
+        effectivePlaybook:
+          $ref: "#/components/schemas/PlaybookLocationDto"
+        effectivePlaybookIsDefault:
+          type: boolean
       required:
       - id
       - name
@@ -1796,6 +1905,17 @@ components:
       - httpStatusCode
       - id
       - success
+    PlaybookLocationDto:
+      type: object
+      properties:
+        repository:
+          type: string
+        branch:
+          type: string
+        path:
+          type: string
+        htmlUrl:
+          type: string
     RepositoryInfoDto:
       type: object
       properties:
@@ -1855,52 +1975,20 @@ components:
       - id
       - login
       - name
-    WorkflowDto:
+    AssignEnvironmentsRequest:
       type: object
       properties:
-        id:
-          type: integer
-          format: int64
-        repository:
-          $ref: "#/components/schemas/RepositoryInfoDto"
-        name:
-          type: string
-        path:
-          type: string
-        fileNameWithExtension:
-          type: string
-        state:
-          type: string
-          enum:
-          - ACTIVE
-          - DELETED
-          - DISABLED_FORK
-          - DISABLED_INACTIVITY
-          - DISABLED_MANUALLY
-          - UNKNOWN
-        url:
-          type: string
-        htmlUrl:
-          type: string
-        badgeUrl:
-          type: string
-        label:
-          type: string
-          enum:
-          - NONE
-          - TEST
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-      required:
-      - id
-      - label
-      - name
-      - path
-      - state
+        environmentIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          uniqueItems: true
+    SetEnabledRequest:
+      type: object
+      properties:
+        enabled:
+          type: boolean
     UserSettingsDto:
       type: object
       properties:
@@ -2037,11 +2125,141 @@ components:
     CancelDeploymentRequest:
       type: object
       properties:
-        workflowRunId:
+        heliosDeploymentId:
           type: integer
           format: int64
       required:
-      - workflowRunId
+      - heliosDeploymentId
+    CreateAgentRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+        environmentIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          uniqueItems: true
+      required:
+      - name
+    CreateAgentResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        enrollmentToken:
+          type: string
+    RegisterRequest:
+      type: object
+      properties:
+        enrollmentToken:
+          type: string
+    RegisterResult:
+      type: object
+      properties:
+        agentToken:
+          type: string
+        agentName:
+          type: string
+    JobDto:
+      type: object
+      properties:
+        jobId:
+          type: integer
+          format: int64
+        environmentName:
+          type: string
+        commitSha:
+          type: string
+        requestedBy:
+          type: string
+        playbookRepository:
+          type: string
+        playbookBranch:
+          type: string
+        playbookPath:
+          type: string
+    JobStatusRequest:
+      type: object
+      properties:
+        status:
+          type: string
+          enum:
+          - WAITING
+          - QUEUED
+          - IN_PROGRESS
+          - DEPLOYMENT_SUCCESS
+          - FAILED
+          - IO_ERROR
+          - CANCELLED
+          - UNKNOWN
+    CancelFlagResponse:
+      type: object
+      properties:
+        cancelRequested:
+          type: boolean
+    JobLogRequest:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: string
+        phase:
+          type: string
+          enum:
+          - RUNNING
+    WorkflowDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        repository:
+          $ref: "#/components/schemas/RepositoryInfoDto"
+        name:
+          type: string
+        path:
+          type: string
+        fileNameWithExtension:
+          type: string
+        state:
+          type: string
+          enum:
+          - ACTIVE
+          - DELETED
+          - DISABLED_FORK
+          - DISABLED_INACTIVITY
+          - DISABLED_MANUALLY
+          - UNKNOWN
+        url:
+          type: string
+        htmlUrl:
+          type: string
+        badgeUrl:
+          type: string
+        label:
+          type: string
+          enum:
+          - NONE
+          - TEST
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+      required:
+      - id
+      - label
+      - name
+      - path
+      - state
     PaginatedWorkflowRunsResponse:
       type: object
       properties:
@@ -2153,6 +2371,19 @@ components:
           - NONE
         roleName:
           type: string
+    TumIdentityStatusDto:
+      type: object
+      properties:
+        required:
+          type: boolean
+        linked:
+          type: boolean
+        idpAlias:
+          type: string
+      required:
+      - idpAlias
+      - linked
+      - required
     LabelInfoDto:
       type: object
       properties:
@@ -2472,80 +2703,6 @@ components:
           type: string
         type:
           type: string
-    EnvironmentDeploymentReadinessDto:
-      type: object
-      properties:
-        status:
-          type: string
-          enum:
-          - UNCONFIGURED
-          - READY
-          - WAITING
-          - FAILED
-          - MISSING_RUN
-        workflows:
-          type: array
-          items:
-            $ref: "#/components/schemas/RequiredWorkflowStatusDto"
-    RequiredWorkflowStatusDto:
-      type: object
-      properties:
-        workflowId:
-          type: integer
-          format: int64
-        workflowName:
-          type: string
-        status:
-          type: string
-          enum:
-          - READY
-          - WAITING
-          - FAILED
-          - MISSING_RUN
-        runId:
-          type:
-          - integer
-          - "null"
-          format: int64
-        runHtmlUrl:
-          type:
-          - string
-          - "null"
-        runStatus:
-          type:
-          - string
-          - "null"
-          enum:
-          - QUEUED
-          - IN_PROGRESS
-          - COMPLETED
-          - ACTION_REQUIRED
-          - CANCELLED
-          - FAILURE
-          - NEUTRAL
-          - SKIPPED
-          - STALE
-          - SUCCESS
-          - TIMED_OUT
-          - REQUESTED
-          - WAITING
-          - PENDING
-          - UNKNOWN
-        runConclusion:
-          type:
-          - string
-          - "null"
-          enum:
-          - ACTION_REQUIRED
-          - CANCELLED
-          - FAILURE
-          - NEUTRAL
-          - SUCCESS
-          - SKIPPED
-          - STALE
-          - TIMED_OUT
-          - STARTUP_FAILURE
-          - UNKNOWN
     EnvironmentLockHistoryDto:
       type: object
       properties:
@@ -2740,11 +2897,6 @@ components:
         deploymentId:
           type: integer
           format: int64
-        workflowRunId:
-          type: integer
-          format: int64
-        workflowRunHtmlUrl:
-          type: string
         environmentId:
           type: integer
           format: int64
@@ -2764,6 +2916,15 @@ components:
         requestedAt:
           type: string
           format: date-time
+    DeploymentLogResponse:
+      type: object
+      properties:
+        lines:
+          type: array
+          items:
+            type: string
+        truncated:
+          type: boolean
     CommitInfoDto:
       type: object
       properties:
@@ -2836,3 +2997,24 @@ components:
       required:
       - commitSha
       - name
+    AgentDto:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        enabled:
+          type: boolean
+        lastSeenAt:
+          type: string
+          format: date-time
+        online:
+          type: boolean
+        environmentIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          uniqueItems: true

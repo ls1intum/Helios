@@ -1,10 +1,10 @@
 package de.tum.cit.aet.helios.heliosdeployment;
 
+import de.tum.cit.aet.helios.agent.Agent;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.WorkflowRun;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -112,9 +112,9 @@ public class HeliosDeployment {
   private OffsetDateTime workflowStartedAt;
 
   /**
-   * What Helios decided to do about required-reviewer approval when the {@code deployment_status}
-   * webhook landed in WAITING state. Stamped from {@code ApprovalService} for audit visibility and
-   * to short-circuit duplicate processing.
+   * Historical only: what Helios decided about required-reviewer approval of a GitHub deployment
+   * (before 2.0.0) when its {@code deployment_status} webhook landed in WAITING state. Nothing sets
+   * it anymore; it is kept so those rows still load.
    */
   @Enumerated(EnumType.STRING)
   @Column(name = "auto_approval_decision", length = 40)
@@ -123,9 +123,42 @@ public class HeliosDeployment {
   @Column(name = "auto_approval_at")
   private OffsetDateTime autoApprovalAt;
 
+  /** The agent executing this deployment, if the environment uses the AGENT method. */
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "agent_id")
+  @ToString.Exclude
+  private Agent agent;
+
+  @Column(name = "cancel_requested", nullable = false)
+  private boolean cancelRequested = false;
+
+  /**
+   * How this deployment is executed, copied from the environment when the deployment is created.
+   * New deployments are always {@code AGENT}; {@code GITHUB} marks historical deployments made
+   * before Helios 2.0.0.
+   */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "deployment_method", nullable = false, length = 20)
+  private Environment.DeploymentMethod deploymentMethod = Environment.DeploymentMethod.AGENT;
+
+  // Effective playbook location of the environment, snapshotted when the deployment is created.
+  @Column(name = "playbook_repository", length = 200)
+  private String playbookRepository;
+
+  @Column(name = "playbook_branch")
+  private String playbookBranch;
+
+  @Column(name = "playbook_path", length = 500)
+  private String playbookPath;
+
+  /** Whether this deployment is executed by a Helios Runner agent. */
+  public boolean isAgentDeployment() {
+    return deploymentMethod == Environment.DeploymentMethod.AGENT;
+  }
+
   // Enum to represent deployment status
   public enum Status {
-    /** Deployment called and waiting GitHub webhook listener. */
+    /** Deployment waits for the approval of a required reviewer. */
     WAITING,
     /** The queued. */
     QUEUED,
@@ -136,8 +169,8 @@ public class HeliosDeployment {
     /** Deployment failed (Whether the deployment or optional build failed). */
     FAILED,
     /**
-     * Deployment failed due to an I/O error. This only shows that there were a problem dispatching
-     * the workflow.
+     * Historical only: dispatching the GitHub workflow of a deployment (before 2.0.0) failed with
+     * an I/O error.
      */
     IO_ERROR,
     /** Deployment was cancelled. */
@@ -146,7 +179,10 @@ public class HeliosDeployment {
     UNKNOWN;
   }
 
-  /** Outcome of Helios's reviewer-aware auto-approval branch when the WAITING webhook arrives. */
+  /**
+   * Historical only: outcome of the auto-approval of a GitHub deployment before 2.0.0. Kept so
+   * those rows still load.
+   */
   public enum AutoApprovalDecision {
     /** No required-reviewer protection rule, or the environment doesn't gate on reviewers. */
     NOT_APPLICABLE,
@@ -170,32 +206,6 @@ public class HeliosDeployment {
     this.statusUpdatedAt = OffsetDateTime.now();
   }
 
-  public static Status mapWorkflowRunStatus(
-      WorkflowRun.Status status, WorkflowRun.Conclusion conclusion) {
-    return switch (status) {
-      case PENDING, WAITING, REQUESTED -> Status.WAITING;
-      case QUEUED -> Status.QUEUED;
-      case IN_PROGRESS -> Status.IN_PROGRESS;
-      case COMPLETED -> mapCompletedConclusion(conclusion);
-      case CANCELLED -> Status.CANCELLED;
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case FAILURE, ACTION_REQUIRED, TIMED_OUT -> Status.FAILED;
-      case NEUTRAL, SKIPPED, STALE, UNKNOWN -> Status.UNKNOWN;
-    };
-  }
-
-  private static Status mapCompletedConclusion(WorkflowRun.Conclusion conclusion) {
-    if (conclusion == null) {
-      return Status.UNKNOWN;
-    }
-    return switch (conclusion) {
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case CANCELLED -> Status.CANCELLED;
-      case FAILURE, STARTUP_FAILURE, TIMED_OUT, ACTION_REQUIRED -> Status.FAILED;
-      case NEUTRAL, SKIPPED, STALE, UNKNOWN -> Status.UNKNOWN;
-    };
-  }
-
   public static Deployment.State mapHeliosStatusToDeploymentState(
       HeliosDeployment.Status heliosStatus) {
     return switch (heliosStatus) {
@@ -206,18 +216,6 @@ public class HeliosDeployment {
       case FAILED -> Deployment.State.FAILURE;
       case CANCELLED -> Deployment.State.CANCELLED;
       case IO_ERROR, UNKNOWN -> Deployment.State.UNKNOWN;
-    };
-  }
-
-  public static HeliosDeployment.Status mapDeploymentStateToHeliosStatus(Deployment.State state) {
-    return switch (state) {
-      case WAITING, PENDING -> Status.WAITING;
-      case IN_PROGRESS -> Status.IN_PROGRESS;
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case FAILURE, ERROR -> Status.FAILED;
-      case CANCELLED -> Status.CANCELLED;
-      case UNKNOWN, INACTIVE -> Status.UNKNOWN;
-      case QUEUED -> Status.QUEUED;
     };
   }
 }

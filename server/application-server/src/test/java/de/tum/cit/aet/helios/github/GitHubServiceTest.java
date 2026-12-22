@@ -8,22 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.tum.cit.aet.helios.auth.AuthService;
-import de.tum.cit.aet.helios.auth.github.token.GitHubUserTokenService;
-import de.tum.cit.aet.helios.deployment.github.GitHubDeploymentDto;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentApiResponse;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentDto;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
@@ -35,10 +29,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import okhttp3.Call;
@@ -85,8 +77,6 @@ class GitHubServiceTest {
 
   @Mock private AuthService authService;
 
-  @Mock private GitHubUserTokenService gitHubUserTokenService;
-
   @Mock private GitHubClientManager clientManager;
 
   private GitHubService gitHubService;
@@ -102,7 +92,6 @@ class GitHubServiceTest {
             objectMapper,
             okHttpClient,
             authService,
-            gitHubUserTokenService,
             clientManager);
     ReflectionTestUtils.setField(gitHubService, "heliosClientBaseUrl", "http://localhost:4200");
     repositoryContextMockedStatic = mockStatic(RepositoryContext.class);
@@ -271,159 +260,6 @@ class GitHubServiceTest {
   }
 
   @Test
-  void dispatchWorkflowSuccess() throws IOException {
-    final String repoNameWithOwners = "owner/repo";
-    final String workflowFileNameOrId = "main.yml";
-    final String ref = "main";
-    final Map<String, Object> inputs = Map.of("key", "value");
-    final String jsonPayload =
-        "{\"ref\":\"main\",\"inputs\":{\"key\":\"value\"},\"return_run_details\":true}";
-    final String responseJson =
-        "{\"workflow_run_id\":123,\"run_url\":\"https://api.github.com/runs/123\","
-            + "\"html_url\":\"https://github.com/runs/123\"}";
-
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-    when(objectMapper.readValue(responseJson, WorkflowDispatchResult.class))
-        .thenReturn(
-            new WorkflowDispatchResult(
-                123L, "https://api.github.com/runs/123", "https://github.com/runs/123"));
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
-            .body(ResponseBody.create(responseJson, MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    WorkflowDispatchResult result =
-        gitHubService.dispatchWorkflow(repoNameWithOwners, workflowFileNameOrId, ref, inputs);
-
-    assertNotNull(result);
-    assertEquals(123L, result.workflowRunId());
-    assertEquals("https://github.com/runs/123", result.htmlUrl());
-    verify(objectMapper)
-        .writeValueAsString(Map.of("ref", ref, "inputs", inputs, "return_run_details", true));
-    verify(objectMapper).readValue(responseJson, WorkflowDispatchResult.class);
-    ArgumentCaptor<Request> requestCaptor = ArgumentCaptor.forClass(Request.class);
-    verify(okHttpClient).newCall(requestCaptor.capture());
-    Request request = requestCaptor.getValue();
-    assertEquals(
-        "https://api.github.com/repos/owner/repo/actions/workflows/main.yml/dispatches",
-        request.url().toString());
-    assertEquals("2026-03-10", request.header("X-GitHub-Api-Version"));
-  }
-
-  @Test
-  void dispatchWorkflowApiFailure() throws IOException {
-    String repoNameWithOwners = "owner/repo";
-    String workflowFileNameOrId = "main.yml";
-    String ref = "main";
-    Map<String, Object> inputs = Map.of("key", "value");
-    String jsonPayload =
-        "{\"ref\":\"main\",\"inputs\":{\"key\":\"value\"},\"return_run_details\":true}";
-
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-
-    ResponseBody responseBody = ResponseBody.create("Error", MediaType.parse("application/json"));
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(500)
-            .message("Internal Server Error")
-            .body(responseBody)
-            .build();
-
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    IOException exception =
-        assertThrows(
-            IOException.class,
-            () -> {
-              gitHubService.dispatchWorkflow(repoNameWithOwners, workflowFileNameOrId, ref, inputs);
-            });
-    assertEquals("Error", exception.getMessage());
-  }
-
-  @Test
-  void dispatchWorkflowReturnsEmptyResultWhenGitHubDoesNotReturnRunDetails() throws IOException {
-    final String repoNameWithOwners = "owner/repo";
-    final String workflowFileNameOrId = "main.yml";
-    final String ref = "main";
-    final Map<String, Object> inputs = Map.of("key", "value");
-    final String jsonPayload =
-        "{\"ref\":\"main\",\"inputs\":{\"key\":\"value\"},\"return_run_details\":true}";
-
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(204)
-            .message("No Content")
-            .body(ResponseBody.create("", MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    WorkflowDispatchResult result =
-        gitHubService.dispatchWorkflow(repoNameWithOwners, workflowFileNameOrId, ref, inputs);
-
-    assertNotNull(result);
-    assertNull(result.workflowRunId());
-    assertNull(result.htmlUrl());
-    verify(objectMapper, never()).readValue(anyString(), eq(WorkflowDispatchResult.class));
-  }
-
-  @Test
-  void dispatchWorkflowReturnsEmptyResultWhenRunDetailsCannotBeParsed() throws IOException {
-    final String repoNameWithOwners = "owner/repo";
-    final String workflowFileNameOrId = "main.yml";
-    final String ref = "main";
-    final Map<String, Object> inputs = Map.of("key", "value");
-    final String jsonPayload =
-        "{\"ref\":\"main\",\"inputs\":{\"key\":\"value\"},\"return_run_details\":true}";
-    final String responseJson = "{\"workflow_run_id\":\"not-a-number\"}";
-
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-    when(objectMapper.readValue(responseJson, WorkflowDispatchResult.class))
-        .thenThrow(new JsonProcessingException("bad json") {});
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
-            .body(ResponseBody.create(responseJson, MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    WorkflowDispatchResult result =
-        gitHubService.dispatchWorkflow(repoNameWithOwners, workflowFileNameOrId, ref, inputs);
-
-    assertNotNull(result);
-    assertNull(result.workflowRunId());
-    assertNull(result.htmlUrl());
-    verify(objectMapper).readValue(responseJson, WorkflowDispatchResult.class);
-  }
-
-  @Test
   void getEnvironmentsSuccess() throws IOException {
     GHRepository mockRepository = mock(GHRepository.class);
     when(mockRepository.getOwnerName()).thenReturn("owner");
@@ -587,20 +423,6 @@ class GitHubServiceTest {
     IOException exception =
         assertThrows(IOException.class, () -> gitHubService.getEnvironments(mockRepository));
     assertTrue(exception.getMessage().contains("GitHub API call failed with response code: 500"));
-  }
-
-  @Test
-  void getDeploymentIterator() {
-    GHRepository mockRepository = mock(GHRepository.class);
-    String environmentName = "prod";
-    Optional<OffsetDateTime> since = Optional.of(OffsetDateTime.now());
-    when(clientManager.getCurrentToken()).thenReturn("test-token");
-
-    java.util.Iterator<GitHubDeploymentDto> iterator =
-        gitHubService.getDeploymentIterator(mockRepository, environmentName, since);
-
-    assertNotNull(iterator);
-    assertTrue(iterator instanceof GitHubDeploymentIterator);
   }
 
   @Test
@@ -899,180 +721,6 @@ class GitHubServiceTest {
     // Call the method and assert no exception is thrown (errors are logged)
     assertDoesNotThrow(() -> gitHubService.createCommitStatusForPullRequest(mockPullRequest));
     // Optionally, verify logging if a logger mock is set up
-  }
-
-  @Test
-  void approveDeploymentOnBehalfOfUserSuccess() throws IOException {
-    final String repoNameWithOwner = "owner/repo";
-    final long runId = 1L;
-    final Long environmentId = 10L;
-    final String githubUserLogin = "testUser";
-    final String userGithubToken = "user-token";
-    String jsonPayload =
-        "{\"environment_ids\":[10],\"state\":\"approved\",\"comment\":\"Automatically approved by"
-            + " Helios\"}";
-
-    when(gitHubUserTokenService.getValidAccessToken(githubUserLogin)).thenReturn(userGithubToken);
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(200) // Success
-            .message("OK")
-            .body(ResponseBody.create("", MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    assertDoesNotThrow(
-        () ->
-            gitHubService.approveDeploymentOnBehalfOfUser(
-                repoNameWithOwner, runId, environmentId, githubUserLogin));
-
-    verify(gitHubUserTokenService).getValidAccessToken(githubUserLogin);
-    verify(objectMapper)
-        .writeValueAsString(
-            Map.of(
-                "environment_ids", List.of(environmentId),
-                "state", "approved",
-                "comment", "Automatically approved by Helios"));
-    verify(okHttpClient).newCall(any(Request.class));
-  }
-
-  @Test
-  void approveDeploymentOnBehalfOfUserPropagatesTokenFailure() throws IOException {
-    String repoNameWithOwner = "owner/repo";
-    long runId = 1L;
-    Long environmentId = 10L;
-    String githubUserLogin = "testUser";
-
-    // objectMapper.writeValueAsString runs before the token is fetched.
-    when(objectMapper.writeValueAsString(anyMap())).thenReturn("{}");
-    // A token that can't be obtained/refreshed surfaces as IOException so callers can mark the
-    // approval FAILED_AT_GITHUB and react, instead of a silent no-op.
-    when(gitHubUserTokenService.getValidAccessToken(githubUserLogin))
-        .thenThrow(new IOException("no valid GitHub token for user"));
-
-    IOException exception =
-        assertThrows(
-            IOException.class,
-            () ->
-                gitHubService.approveDeploymentOnBehalfOfUser(
-                    repoNameWithOwner, runId, environmentId, githubUserLogin));
-    assertTrue(exception.getMessage().contains("no valid GitHub token"));
-    verify(okHttpClient, never()).newCall(any(Request.class));
-  }
-
-  @Test
-  void approveDeploymentOnBehalfOfUserApiFailure() throws IOException {
-    final String repoNameWithOwner = "owner/repo";
-    final long runId = 1L;
-    final Long environmentId = 10L;
-    String githubUserLogin = "testUser";
-    String userGithubToken = "user-token";
-    String jsonPayload =
-        "{\"environment_ids\":[10],\"state\":\"approved\",\"comment\":\"Automatically approved by"
-            + " Helios\"}";
-
-    when(gitHubUserTokenService.getValidAccessToken(githubUserLogin)).thenReturn(userGithubToken);
-    when(objectMapper.writeValueAsString(any())).thenReturn(jsonPayload);
-
-    ResponseBody responseBody =
-        ResponseBody.create("Error details", MediaType.parse("application/json"));
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(500) // Failure
-            .message("Internal Server Error")
-            .body(responseBody)
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    IOException exception =
-        assertThrows(
-            IOException.class,
-            () -> {
-              gitHubService.approveDeploymentOnBehalfOfUser(
-                  repoNameWithOwner, runId, environmentId, githubUserLogin);
-            });
-    assertTrue(exception.getMessage().contains("approved failed: HTTP 500"));
-  }
-
-  @Test
-  void approveDeploymentOnBehalfOfUserPassesCommentToGitHub() throws IOException {
-    final String repoNameWithOwner = "owner/repo";
-    final long runId = 1L;
-    final Long environmentId = 10L;
-    final String githubUserLogin = "testUser";
-    final String userGithubToken = "user-token";
-    final String customComment = "Approved by @alice via Helios (in-app)";
-
-    when(gitHubUserTokenService.getValidAccessToken(githubUserLogin)).thenReturn(userGithubToken);
-    when(objectMapper.writeValueAsString(any())).thenReturn("{}");
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
-            .body(ResponseBody.create("", MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    gitHubService.approveDeploymentOnBehalfOfUser(
-        repoNameWithOwner, runId, environmentId, githubUserLogin, customComment);
-
-    // The audit comment threads through to the GitHub payload.
-    verify(objectMapper)
-        .writeValueAsString(
-            Map.of(
-                "environment_ids", List.of(environmentId),
-                "state", "approved",
-                "comment", customComment));
-  }
-
-  @Test
-  void rejectDeploymentOnBehalfOfUserSendsRejectedState() throws IOException {
-    final String repoNameWithOwner = "owner/repo";
-    final long runId = 1L;
-    final Long environmentId = 10L;
-    final String githubUserLogin = "testUser";
-    final String userGithubToken = "user-token";
-    final String comment = "Declined by @alice via Helios (in-app)";
-
-    when(gitHubUserTokenService.getValidAccessToken(githubUserLogin)).thenReturn(userGithubToken);
-    when(objectMapper.writeValueAsString(any())).thenReturn("{}");
-
-    Response mockResponse =
-        new Response.Builder()
-            .request(new Request.Builder().url("http://dummyurl").build())
-            .protocol(Protocol.HTTP_1_1)
-            .code(200)
-            .message("OK")
-            .body(ResponseBody.create("", MediaType.parse("application/json")))
-            .build();
-    Call mockCall = mock(Call.class);
-    when(okHttpClient.newCall(any(Request.class))).thenReturn(mockCall);
-    when(mockCall.execute()).thenReturn(mockResponse);
-
-    gitHubService.rejectDeploymentOnBehalfOfUser(
-        repoNameWithOwner, runId, environmentId, githubUserLogin, comment);
-
-    verify(objectMapper)
-        .writeValueAsString(
-            Map.of(
-                "environment_ids", List.of(environmentId),
-                "state", "rejected",
-                "comment", comment));
   }
 
   @Test

@@ -1,17 +1,17 @@
 import { Component, computed, inject, input, OnInit, ChangeDetectionStrategy } from '@angular/core';
 import { toObservable } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormBuilder, FormGroup, ReactiveFormsModule, ValidationErrors, ValidatorFn } from '@angular/forms';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   getAllEnabledEnvironmentsQueryKey,
   getAllEnvironmentsQueryKey,
   getEnvironmentByIdOptions,
   getEnvironmentByIdQueryKey,
   getEnvironmentsByUserLockingQueryKey,
-  getWorkflowsByRepositoryIdOptions,
+  getGitRepoSettingsOptions,
   updateEnvironmentMutation,
 } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
-import { WorkflowDto } from '@app/core/modules/openapi';
+import { EnvironmentDtoWritable, PlaybookLocationDto } from '@app/core/modules/openapi';
 import { injectMutation, injectQuery, QueryClient } from '@tanstack/angular-query-experimental';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExclamationCircle } from 'angular-tabler-icons/icons';
@@ -22,7 +22,6 @@ import { CardModule } from 'primeng/card';
 import { DividerModule } from 'primeng/divider';
 import { InputTextModule } from 'primeng/inputtext';
 import { MessageModule } from 'primeng/message';
-import { MultiSelectModule } from 'primeng/multiselect';
 import { SelectModule } from 'primeng/select';
 import { ToggleSwitch } from 'primeng/toggleswitch';
 
@@ -36,10 +35,10 @@ import { ToggleSwitch } from 'primeng/toggleswitch';
     DividerModule,
     ButtonModule,
     MessageModule,
-    MultiSelectModule,
     SelectModule,
     ToggleSwitch,
     TablerIconComponent,
+    RouterLink,
   ],
   providers: [provideTablerIcons({ IconExclamationCircle })],
   changeDetection: ChangeDetectionStrategy.Eager,
@@ -54,6 +53,22 @@ export class EnvironmentEditFormComponent implements OnInit {
 
   repositoryId = input.required<number>();
 
+  /** The guide explaining how to write a playbook for the Helios Runner (and set the project default). */
+  playbookGuideLink = computed(() => `/repo/${this.repositoryId()}/environment/runner-setup/playbook`);
+
+  /** The project default playbook location, shown as placeholder for the override. */
+  settingsQuery = injectQuery(() => ({
+    ...getGitRepoSettingsOptions({ path: { repositoryId: this.repositoryId() } }),
+    enabled: () => !!this.repositoryId(),
+  }));
+
+  projectDefaultPlaybook = computed(() => {
+    const settings = this.settingsQuery.data();
+    return settings?.playbookRepository && settings.playbookBranch && settings.playbookPath
+      ? { repository: settings.playbookRepository, branch: settings.playbookBranch, path: settings.playbookPath }
+      : undefined;
+  });
+
   constructor() {
     // This subscription is needed, because the form is initialized before the data is fetched.
     // As soon as the data is fetched, the form is updated with the fetched data.
@@ -65,7 +80,7 @@ export class EnvironmentEditFormComponent implements OnInit {
         return;
       }
 
-      this.environmentForm.patchValue(environment);
+      this.environmentForm.patchValue({ ...environment, playbookOverride: playbookOverrideFormValue(environment.playbookOverride) });
     });
   }
 
@@ -103,24 +118,11 @@ export class EnvironmentEditFormComponent implements OnInit {
       name: '',
       type: 'TEST' as const,
       serverUrl: '',
-      deploymentWorkflowBranch: '',
-      requiredPreDeploymentWorkflows: [] as WorkflowDto[],
       description: '',
       installedApps: [] as string[],
       enabled: false,
     },
   }));
-
-  workflowsQuery = injectQuery(() => ({
-    ...getWorkflowsByRepositoryIdOptions({ path: { repositoryId: this.repositoryId() } }),
-    enabled: () => !!this.repositoryId(),
-  }));
-
-  activeWorkflows = computed(() =>
-    (this.workflowsQuery.data() || [])
-      .filter(workflow => workflow.state === 'ACTIVE')
-      .sort((left, right) => (left.fileNameWithExtension || left.name).localeCompare(right.fileNameWithExtension || right.name))
-  );
 
   mutateEnvironment = injectMutation(() => ({
     ...updateEnvironmentMutation(),
@@ -150,23 +152,30 @@ export class EnvironmentEditFormComponent implements OnInit {
       {
         displayName: [environment?.displayName || ''],
         type: [this.environment()?.type || 'TEST'],
-        deploymentWorkflow: [environment?.deploymentWorkflow || null],
-        requiredPreDeploymentWorkflows: [environment?.requiredPreDeploymentWorkflows || []],
         installedApps: [environment?.installedApps || []],
         description: [environment?.description || ''],
         serverUrl: [environment?.serverUrl || ''],
-        deploymentWorkflowBranch: [environment?.deploymentWorkflowBranch || ''],
         enabled: [environment?.enabled || false],
         statusCheckType: [environment?.statusCheckType || null],
         statusUrl: [environment?.statusUrl || ''],
         lockExpirationThreshold: [environment?.lockExpirationThreshold],
         lockReservationThreshold: [environment?.lockReservationThreshold],
+        playbookOverride: this.formBuilder.group(playbookOverrideFormValue(environment?.playbookOverride)),
       },
       {
-        validators: requireWorkflowWhenEnabledValidator,
+        validators: [completePlaybookOverrideValidator],
       }
     );
   }
+
+  /** Whether repository and path are empty, so the project default applies (the branch is prefilled with main). */
+  usesProjectDefaultPlaybook(): boolean {
+    return isBlankPlaybookOverride(this.environmentForm.get('playbookOverride')?.value);
+  }
+
+  useProjectDefaultPlaybook = () => {
+    this.environmentForm.get('playbookOverride')?.setValue(playbookOverrideFormValue(undefined));
+  };
 
   redirectToEnvironmentList = () => {
     this.router.navigate(['list'], { relativeTo: this.route.parent });
@@ -174,17 +183,38 @@ export class EnvironmentEditFormComponent implements OnInit {
 
   submitForm = () => {
     if (this.environmentForm && this.environmentForm.valid) {
-      this.mutateEnvironment.mutate({
-        path: { id: this.environmentId() },
-        body: this.environmentForm.value,
-      });
+      const playbookOverride: PlaybookOverrideFormValue = this.environmentForm.value.playbookOverride;
+      // Repository and path empty clears the override, sent as all three empty; the Helios server
+      // rejects any other partial location.
+      const override: PlaybookLocationDto = isBlankPlaybookOverride(playbookOverride)
+        ? { repository: '', branch: '', path: '' }
+        : { repository: playbookOverride.repository.trim(), branch: playbookOverride.branch.trim(), path: playbookOverride.path.trim() };
+      const body: EnvironmentDtoWritable = Object.assign({}, this.environmentForm.value, { playbookOverride: override });
+      this.mutateEnvironment.mutate({ path: { id: this.environmentId() }, body });
     }
   };
 }
 
-export const requireWorkflowWhenEnabledValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
-  const enabled = control.get('enabled')?.value;
-  const deploymentWorkflow = control.get('deploymentWorkflow')?.value;
+type PlaybookOverrideFormValue = { repository: string; branch: string; path: string };
 
-  return enabled && !deploymentWorkflow ? { requireWorkflowWhenEnabled: true } : null;
+/** Without an override the branch is prefilled with main, so repository and path are enough. */
+const DEFAULT_PLAYBOOK_BRANCH = 'main';
+
+const playbookOverrideFormValue = (override: PlaybookLocationDto | undefined): PlaybookOverrideFormValue => ({
+  repository: override?.repository ?? '',
+  branch: override?.branch || DEFAULT_PLAYBOOK_BRANCH,
+  path: override?.path ?? '',
+});
+
+/** Repository and path empty means no override, whatever the (prefilled) branch is. */
+const isBlankPlaybookOverride = (value: Partial<PlaybookOverrideFormValue> | undefined): boolean => !value?.repository?.trim() && !value?.path?.trim();
+
+/** A playbook override needs all three fields, or no repository and path (then the project default applies). */
+export const completePlaybookOverrideValidator: ValidatorFn = (control: AbstractControl): ValidationErrors | null => {
+  const override = control.get('playbookOverride');
+  if (!override || isBlankPlaybookOverride(override.value)) {
+    return null;
+  }
+  const filled = ['repository', 'branch', 'path'].filter(field => !!override.get(field)?.value?.trim()).length;
+  return filled === 3 ? null : { incompletePlaybookOverride: true };
 };

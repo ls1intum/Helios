@@ -11,94 +11,17 @@ Steps explain how to configure your GitHub repository, install the Helios GitHub
   - Open the "Environments" section.
   - Create your environments (e.g., `staging`, `production`, `test-server1`, `test-server2`, etc.).
 
-2. **Configure Deployment Workflow**:
+2. **Set up the Helios Runner**:
 
-Create a GitHub Actions workflow (example ``deploy-with-helios.yml``) for deployments. You can have different workflows for different environments or a single workflow that can deploy to multiple environments.
+Helios deploys through the **Helios Runner**: an agent inside the AET network picks up each deployment and runs your Ansible playbook over SSH. You do not need a GitHub Actions workflow with a ``workflow_dispatch`` trigger for deployments.
 
-  **Requirements for the workflows:**
+  - Write an Ansible playbook for your environments and keep it in a repository. It receives the commit to deploy as ``artifact_ref``.
+  - In Helios, open **Environments** and click **Setup Helios Runner**. The guide there shows how to create the agent, sets the project's default playbook (repository, branch and path) and gives your VM operator the commands for installing the agent. An environment can override the playbook on its edit page.
+  - Deploying requires a linked TUM account (*Link TUM account* next to *Deploy*).
 
-  - has ``workflow_dispatch`` trigger
-  - accepts inputs for 
+  An environment of a project without a runner shows a grey **No Helios Runner** tag, an offline runner a red **Agent offline** tag. Administrators find the details in :doc:`../admin/agents`.
 
-    - ``branch_name``
-    - ``commit_sha``
-    - ``environment_name``
-    - ``triggered_by`` 
-    
- .. note:: While some inputs can be marked as ``required: false``, all four inputs must be defined in the workflow for Helios to function properly.
-
-.. code-block:: yaml
-
-   name: Deploy with Helios
-
-  on:
-    workflow_dispatch:
-      inputs:
-        # These is the example of the workflow that uses 3 of 4 inputs, only 2 inputs are required
-        # The inputs names below must match exactly to work with Helios
-        branch_name:
-          description: "Which branch to deploy"
-          required: true
-          type: string
-        commit_sha:
-          description: 'Commit SHA to deploy'
-          required: false
-        environment_name:
-          description: "Which environment to deploy (e.g. environment defined in GitHub)"
-          required: true
-          type: string
-        triggered_by:
-          description: "Username that triggered deployment (not required, shown if triggered via GitHub UI, logged if triggered via GitHub app)"
-          required: false
-          type: string
-
-  # Suggestion: Ensures only one workflow runs at a time for a given environment name
-  concurrency: ${{ github.event.inputs.environment_name }}
-
-  jobs:
-    build:
-      runs-on: ubuntu-latest
-        steps:
-          - name: Checkout
-            uses: actions/checkout@v5
-            with:
-              ref: ${{ github.event.inputs.branch_name }}
-          - name: (Optional) Build or Prepare
-            run:
-              |
-              echo "Run build steps or check for existing build here..."
-
-    deploy:
-      needs: [ build ]
-      runs-on: ubuntu-latest
-      # The "environment" keyword must be set at the job level. It should be set in the deploy job (most likely the last job in the workflow).
-      environment: ${{ github.event.inputs.environment_name }}
-      steps:
-        - name: Checkout
-          uses: actions/checkout@v5
-          with:
-            ref: ${{ github.event.inputs.branch_name }}
-
-        # Add your deployment steps here
-
-- **Multiple Jobs**: This example defines two jobs:
-
-    - ``build`` - for building/checking your application or preparing assets.
-    - ``deploy`` - for actually deploying to the GitHub environment.
-
-- **Environment at the Job Level**:
-  In GitHub Actions, you can only specify the ``environment`` keyword at the job level. This ensures that GitHub knows which environment the job is targeting.
-
-- **Trigger Source**: Helios will trigger this workflow by sending a ``workflow_dispatch`` event, supplying the relevant metadata (``branch_name``, ``environment_name``, ``triggered_by``).
-
-- **Concurrency**: Setting
-  ``concurrency: ${{ github.event.inputs.environment_name }}``
-  ensures only one deployment can run at a time for a given environment.
-
-- **Helios as the Actor**: The ``workflow_dispatch`` event in **GitHub** can be triggered via the GitHub UI or API by anyone who has ``WRITE`` permissions to the repository in GitHub. This means that even if Helios is unresponsive, you can manually trigger deployments using the GitHub UI.
-
-
-You can also find the workflow that is in use for Artemis repository `here <https://github.com/ls1intum/Artemis/blob/develop/.github/workflows/testserver-deployment.yml>`_.
+  Required reviewers still come from the GitHub environment protection rules (explicit users, not teams), but approvals are given in Helios.
 
 3. **Install the GitHub App**:
 
@@ -128,10 +51,7 @@ You can also find the workflow that is in use for Artemis repository `here <http
    - Configure environment parameters:
 
      * Update server URL
-     * Select deployment workflow for the environment
-  
-      * **NOTE:** Helios deployments rely on the logic "One deployment workflow per environment". But the same workflow can be used for multiple environments.
-  
+     * Optionally override the project's default playbook
      * Set environment type
      * Set up status checks:
 

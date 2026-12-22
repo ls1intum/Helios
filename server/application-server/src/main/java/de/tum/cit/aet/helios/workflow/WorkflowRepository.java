@@ -5,8 +5,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -24,12 +22,4 @@ public interface WorkflowRepository extends JpaRepository<Workflow, Long> {
   Optional<Workflow> findByIdAndRepositoryRepositoryId(Long id, Long repositoryId);
 
   List<Workflow> findByIdInAndRepositoryRepositoryId(Collection<Long> ids, Long repositoryId);
-
-  @Query(
-      "SELECT DISTINCT e.deploymentWorkflow FROM Environment e "
-          + "WHERE e.enabled = true "
-          + "AND e.repository.repositoryId = :repositoryId "
-          + "AND e.deploymentWorkflow IS NOT NULL")
-  List<Workflow> findDeploymentWorkflowsForEnabledEnvironmentsByRepositoryId(
-      @Param("repositoryId") Long repositoryId);
 }

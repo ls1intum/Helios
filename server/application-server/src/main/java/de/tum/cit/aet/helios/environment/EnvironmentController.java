@@ -13,7 +13,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RequiredArgsConstructor
@@ -75,7 +74,7 @@ public class EnvironmentController {
   @PutMapping("/{id}/lock")
   public ResponseEntity<?> lockEnvironment(@PathVariable Long id) {
     Optional<Environment> environment = environmentService.lockEnvironment(id);
-    return ResponseEntity.ok(EnvironmentDto.fromEnvironment(environment.get()));
+    return ResponseEntity.ok(environmentService.toDto(environment.get()));
   }
 
   @EnforceAtLeastWritePermission
@@ -83,7 +82,7 @@ public class EnvironmentController {
   public ResponseEntity<?> extendEnvironmentLock(@PathVariable Long id) {
     Optional<Environment> environment = environmentService.extendEnvironmentLock(id);
     return environment
-        .map(env -> ResponseEntity.ok(EnvironmentDto.fromEnvironment(env)))
+        .map(env -> ResponseEntity.ok(environmentService.toDto(env)))
         .orElse(ResponseEntity.notFound().build());
   }
 
@@ -103,15 +102,6 @@ public class EnvironmentController {
         .getEnvironmentReviewers(environmentId)
         .map(ResponseEntity::ok)
         .orElse(ResponseEntity.notFound().build());
-  }
-
-  @GetMapping("/{environmentId}/deployment-readiness")
-  public ResponseEntity<EnvironmentDeploymentReadinessDto> getDeploymentReadiness(
-      @PathVariable Long environmentId,
-      @RequestParam String branch,
-      @RequestParam String sha) {
-    return ResponseEntity.ok(
-        environmentService.getDeploymentReadiness(environmentId, branch, sha));
   }
 
   @PostMapping("/sync")

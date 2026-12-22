@@ -70,9 +70,4 @@ public class WorkflowService {
     workflow.setLabel(label);
     workflowRepository.save(workflow);
   }
-
-  public List<Workflow> getDeploymentWorkflowsForAllEnv(Long repositoryId) {
-    return workflowRepository.findDeploymentWorkflowsForEnabledEnvironmentsByRepositoryId(
-        repositoryId);
-  }
 }

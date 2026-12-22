@@ -9,47 +9,43 @@ import { TooltipModule } from 'primeng/tooltip';
 import { SkeletonModule } from 'primeng/skeleton';
 import { TagModule } from 'primeng/tag';
 import { DialogModule } from 'primeng/dialog';
-import { TextareaModule } from 'primeng/textarea';
 import { ConfirmDialogModule } from 'primeng/confirmdialog';
 import { ConfirmationService, MessageService } from 'primeng/api';
 import { ToastModule } from 'primeng/toast';
-import { FormsModule } from '@angular/forms';
 import { injectQuery, injectMutation } from '@tanstack/angular-query-experimental';
 import { myPendingApprovalsOptions, myPendingApprovalsQueryKey } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { approve, decline, PendingApprovalDto } from '@app/core/modules/openapi';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
-import { IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink } from 'angular-tabler-icons/icons';
+import { IconCheck, IconX, IconClock, IconGitBranch, IconLink } from 'angular-tabler-icons/icons';
 import { QueryClient } from '@tanstack/angular-query-experimental';
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
 import { handledLocallyHeaders } from '@app/core/utils/error-handling';
+import { TumIdentityService } from '@app/core/services/tum-identity.service';
 
 /**
  * Cross-repo list of deployments waiting on the current user as a required reviewer. Each row
- * carries Approve and Decline actions that call into the server's impersonation path so the
- * reviewer never has to bounce through the GitHub UI.
+ * carries Approve and Decline actions; the Helios Runner starts an approved deployment.
  *
  * <p>Polls every 30 s so a reviewer who keeps this tab open sees newly-pending deployments
- * (e.g. when someone else clicks Deploy on a protected env and the workflow reaches the gate).
+ * (e.g. when someone else clicks Deploy on a protected env).
  */
 @Component({
   selector: 'app-pending-approvals',
   imports: [
     CommonModule,
     RouterLink,
-    FormsModule,
     TableModule,
     ButtonModule,
     TooltipModule,
     SkeletonModule,
     TagModule,
     DialogModule,
-    TextareaModule,
     ConfirmDialogModule,
     ToastModule,
     TablerIconComponent,
     PageHeadingComponent,
   ],
-  providers: [ConfirmationService, MessageService, provideTablerIcons({ IconCheck, IconX, IconClock, IconGitBranch, IconExternalLink })],
+  providers: [ConfirmationService, MessageService, provideTablerIcons({ IconCheck, IconX, IconClock, IconGitBranch, IconLink })],
   templateUrl: './pending-approvals.component.html',
   changeDetection: ChangeDetectionStrategy.Eager,
   styleUrl: './pending-approvals.component.css',
@@ -59,6 +55,13 @@ export class PendingApprovalsComponent {
   private confirmationService = inject(ConfirmationService);
   private messageService = inject(MessageService);
   private hostEl: ElementRef<HTMLElement> = inject(ElementRef);
+  private tumIdentityService = inject(TumIdentityService);
+
+  /**
+   * Reviewing deployments requires a linked TUM account (enforced by the server). Offered
+   * here because required reviewers may not be able to deploy and so never see the deploy-side link.
+   */
+  readonly tumLinkRequired = this.tumIdentityService.linkRequired;
 
   /** Source of truth for the list — polled so the badge & table stay fresh while the tab is open. */
   pendingQuery = injectQuery(() => ({
@@ -110,7 +113,6 @@ export class PendingApprovalsComponent {
 
   declineDialogVisible = signal(false);
   declineTarget = signal<PendingApprovalDto | null>(null);
-  declineComment = signal('');
 
   /** Tracks which row is mid-flight so we can disable buttons + show a spinner per row. */
   inFlightDeploymentId = signal<number | null>(null);
@@ -133,10 +135,9 @@ export class PendingApprovalsComponent {
   }));
 
   declineMutation = injectMutation(() => ({
-    mutationFn: (params: { deploymentId: number; comment: string | null }) =>
+    mutationFn: (deploymentId: number) =>
       decline({
-        path: { deploymentId: params.deploymentId },
-        body: params.comment ? { comment: params.comment } : {},
+        path: { deploymentId },
         headers: handledLocallyHeaders,
         throwOnError: true,
       }).then(r => r.data!),
@@ -144,7 +145,7 @@ export class PendingApprovalsComponent {
       this.messageService.add({
         severity: 'warn',
         summary: 'Declined',
-        detail: `Deployment ${row.deploymentId} declined — workflow run rejected on GitHub.`,
+        detail: `Deployment ${row.deploymentId} declined; it will not be deployed.`,
         life: 5000,
       });
     },
@@ -159,7 +160,7 @@ export class PendingApprovalsComponent {
     if (!row.deploymentId) return;
     const deploymentId = row.deploymentId;
     // PrimeNG renders the confirm message via [innerHTML] and this version has no `escape`
-    // option, so the GitHub-controlled environment/repo names must be HTML-escaped before they
+    // option, so the environment/repo names (synced from GitHub) must be HTML-escaped before they
     // are interpolated — an environment named `<img src=x onerror=...>` would otherwise run
     // script in the reviewer's session. (The decline copy in the template uses {{ }}, which
     // Angular escapes automatically.)
@@ -177,7 +178,6 @@ export class PendingApprovalsComponent {
 
   openDeclineDialog(row: PendingApprovalDto) {
     this.declineTarget.set(row);
-    this.declineComment.set('');
     this.declineDialogVisible.set(true);
   }
 
@@ -185,10 +185,13 @@ export class PendingApprovalsComponent {
     const target = this.declineTarget();
     if (!target || !target.deploymentId) return;
     const deploymentId = target.deploymentId;
-    const comment = this.declineComment().trim();
     this.declineDialogVisible.set(false);
     this.inFlightDeploymentId.set(deploymentId);
-    this.declineMutation.mutate({ deploymentId, comment: comment.length ? comment : null });
+    this.declineMutation.mutate(deploymentId);
+  }
+
+  onLinkTum() {
+    this.tumIdentityService.link();
   }
 
   private refreshList() {
@@ -203,9 +206,9 @@ export class PendingApprovalsComponent {
 
   /**
    * Shows exactly one alert for a failed decision (the global error toast is suppressed for these
-   * calls). A 409 means the request can no longer be acted on, e.g. the run was already decided or
-   * GitHub's approval window expired; the server has already archived it, so this is a notice, not a
-   * failure, and the list refresh in `onSettled` removes the row.
+   * calls). A 409 means the request can no longer be acted on, e.g. the deployment was already
+   * decided or cancelled, so this is a notice, not a failure, and the list refresh in `onSettled`
+   * removes the row.
    */
   private showServerError(summary: string, err: unknown) {
     const body = typeof err === 'object' && err !== null ? (err as { message?: unknown; status?: unknown }) : {};

@@ -5,13 +5,13 @@ import de.tum.cit.aet.helios.notification.NotificationPreference;
 /**
  * Payload for the {@code deployment-approval-request} e-mail notification.
  *
- * <p>Sent to each User-type required reviewer when a deployment to a protected GitHub
- * environment is deferred to manual review (see {@code ApprovalService.reviewDeployment}'s
- * {@code DEFERRED_TO_REVIEWERS} branch). The "Review in Helios" link in the email lands
- * the reviewer on {@code /pending-approvals?focus=<deploymentId>}; authentication is the
- * regular Keycloak login flow + reviewer-list authorization on the approve/decline
- * endpoints — no extra token in the URL, so leaked emails cannot grant approval to the
- * wrong recipient.
+ * <p>Sent to each User-type required reviewer with a Helios account when a Helios Runner
+ * deployment to a protected environment waits for approval.
+ *
+ * <p>The "Review in Helios" link in the email lands the reviewer on
+ * {@code /pending-approvals?focus=<deploymentId>}; authentication is the regular Keycloak login
+ * flow + reviewer-list authorization on the approve/decline endpoints — no extra token in the
+ * URL, so leaked emails cannot grant approval to the wrong recipient.
  *
  * @param username           the reviewer's login (recipient personalisation)
  * @param environmentName    the environment requiring review
@@ -21,7 +21,6 @@ import de.tum.cit.aet.helios.notification.NotificationPreference;
  * @param creatorLogin       who clicked Deploy
  * @param branchName         source branch
  * @param sha                full commit sha (UI shows the short form)
- * @param workflowRunHtmlUrl link to the GitHub workflow run (for context)
  */
 public record DeploymentApprovalRequestPayload(
     String username,
@@ -31,8 +30,7 @@ public record DeploymentApprovalRequestPayload(
     String deploymentId,
     String creatorLogin,
     String branchName,
-    String sha,
-    String workflowRunHtmlUrl) implements EmailNotificationPayload {
+    String sha) implements EmailNotificationPayload {
 
   @Override
   public String template() {

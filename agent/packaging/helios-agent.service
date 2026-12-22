@@ -1,0 +1,44 @@
+# A single Helios Runner on a VM (simple setups). For one runner per project,
+# each with its own user, keys and configuration, use helios-agent@.service.
+[Unit]
+Description=Helios deployment agent
+Documentation=https://github.com/ls1intum/Helios/blob/staging/docs/admin/agents.rst
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=helios-agent
+Group=helios-agent
+ExecStart=/usr/local/bin/helios-agent -config /etc/helios-agent/config.yaml
+# For the first start only, provide the enrollment token in a file only root can
+# read, /etc/helios-agent/enrollment.env (mode 0600, root:root):
+#   HELIOS_ENROLLMENT_TOKEN=enr-...
+# and reference it with a drop-in (systemctl edit helios-agent):
+#   [Service]
+#   EnvironmentFile=/etc/helios-agent/enrollment.env
+# Not Environment=: every local user can read that with systemctl show.
+# Remove the drop-in and the file after the registration.
+
+# If ansible-playbook is installed in a Python venv, put it on the agent's PATH (uncomment and adapt):
+#Environment=PATH=/opt/helios-agent/venv/bin:/usr/bin:/bin
+
+# /var/lib/helios-agent holds the token file (token_file in config.yaml).
+StateDirectory=helios-agent
+StateDirectoryMode=0700
+UMask=0077
+
+Restart=on-failure
+RestartSec=10s
+
+# On stop, only the agent receives SIGTERM; it stops the playbook's process
+# group itself and tries to report the job before exiting.
+KillMode=mixed
+TimeoutStopSec=30s
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

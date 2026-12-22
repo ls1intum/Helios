@@ -4,8 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.tum.cit.aet.helios.auth.AuthService;
-import de.tum.cit.aet.helios.auth.github.token.GitHubUserTokenService;
-import de.tum.cit.aet.helios.deployment.github.GitHubDeploymentDto;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentApiResponse;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentDto;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
@@ -21,7 +19,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -63,13 +60,10 @@ public class GitHubService {
   private final ObjectMapper objectMapper;
   private final OkHttpClient okHttpClient;
   private final AuthService authService;
-  private final GitHubUserTokenService gitHubUserTokenService;
   private final GitHubClientManager clientManager;
   private GHOrganization gitHubOrganization;
 
   public record WorkflowRunState(String status, String conclusion, OffsetDateTime updatedAt) {}
-
-  public record DeploymentState(String state, OffsetDateTime updatedAt) {}
 
   @Value("${helios.clientBaseUrl:http://localhost:4200}")
   private String heliosClientBaseUrl;
@@ -184,62 +178,6 @@ public class GitHubService {
   }
 
   /**
-   * Dispatches a workflow for a given repository.
-   *
-   * @param repoNameWithOwners the repository name with owners
-   * @param workflowFileNameOrId the workflow file name or ID
-   * @param ref the reference (branch or tag) to run the workflow on
-   * @param inputs the inputs for the workflow
-   * @throws IOException if an I/O error occurs
-   */
-  public WorkflowDispatchResult dispatchWorkflow(
-      String repoNameWithOwners,
-      String workflowFileNameOrId,
-      String ref,
-      Map<String, Object> inputs)
-      throws IOException {
-    final String url =
-        String.format(
-            "https://api.github.com/repos/%s/actions/workflows/%s/dispatches",
-            repoNameWithOwners, workflowFileNameOrId);
-
-    var payload = Map.of("ref", ref, "inputs", inputs, "return_run_details", true);
-    String jsonPayload = objectMapper.writeValueAsString(payload);
-
-    RequestBody requestBody =
-        RequestBody.create(jsonPayload, MediaType.get("application/json; charset=utf-8"));
-
-    Request request =
-        getRequestBuilder()
-            .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .url(url)
-            .post(requestBody)
-            .build();
-
-    try (Response response = okHttpClient.newCall(request).execute()) {
-      if (!response.isSuccessful()) {
-        handleErrorResponse(response, "workflow dispatch");
-      }
-
-      if (response.body() == null) {
-        return WorkflowDispatchResult.empty();
-      }
-
-      String responseBody = response.body().string();
-      if (responseBody.isBlank()) {
-        return WorkflowDispatchResult.empty();
-      }
-
-      try {
-        return objectMapper.readValue(responseBody, WorkflowDispatchResult.class);
-      } catch (JsonProcessingException e) {
-        log.warn("Failed to parse workflow dispatch run details, continuing without them", e);
-        return WorkflowDispatchResult.empty();
-      }
-    }
-  }
-
-  /**
    * Retrieves environments from a GitHub repository and maps them to the GitHubEnvironmentDto.
    *
    * @param repository the GitHub repository as a GHRepository object
@@ -328,20 +266,6 @@ public class GitHubService {
       String responseBody = response.body().string();
       return objectMapper.readValue(responseBody, GitHubEnvironmentApiResponse.class);
     }
-  }
-
-  /**
-   * Retrieves a GitHub deployment iterator for a given repository and environment.
-   *
-   * @param repository the GitHub repository as a GHRepository object
-   * @param environmentName the environment name
-   * @param since an optional timestamp to fetch deployments since
-   * @return a GitHubDeploymentIterator object
-   */
-  public Iterator<GitHubDeploymentDto> getDeploymentIterator(
-      GHRepository repository, String environmentName, Optional<OffsetDateTime> since) {
-    return new GitHubDeploymentIterator(
-        repository, environmentName, okHttpClient, getRequestBuilder(), objectMapper, since);
   }
 
   /**
@@ -539,127 +463,6 @@ public class GitHubService {
   }
 
   /**
-   * Approves GitHub pending deployments for a workflow run on behalf of a user. The user is
-   * impersonated via Keycloak's GitHub identity-broker token exchange ({@code requested_subject =
-   * githubUserLogin}); the resulting access token is used to POST {@code state: approved} to
-   * {@code /actions/runs/{run_id}/pending_deployments}.
-   *
-   * @param repoNameWithOwner repository {@code owner/name}
-   * @param runId the workflow run ID
-   * @param environmentId the environment to approve for this run
-   * @param githubUserLogin the GitHub login of the user to act as
-   * @param comment shown in the GitHub UI alongside the approval; lets us distinguish auto vs
-   *     in-app vs email-link approvals during audit
-   * @throws IOException if an I/O error occurs during the API call
-   */
-  public void approveDeploymentOnBehalfOfUser(
-      String repoNameWithOwner,
-      long runId,
-      Long environmentId,
-      String githubUserLogin,
-      String comment)
-      throws IOException {
-    reviewPendingDeployment(
-        repoNameWithOwner, runId, environmentId, githubUserLogin, "approved", comment);
-  }
-
-  /**
-   * Backwards-compatible overload that uses the legacy "auto-approved" comment. Prefer the
-   * {@code (..., String comment)} variant in new code so the GitHub-side audit comment carries the
-   * source of the decision (auto / in-app / email-link).
-   */
-  public void approveDeploymentOnBehalfOfUser(
-      String repoNameWithOwner, long runId, Long environmentId, String githubUserLogin)
-      throws IOException {
-    approveDeploymentOnBehalfOfUser(
-        repoNameWithOwner,
-        runId,
-        environmentId,
-        githubUserLogin,
-        "Automatically approved by Helios");
-  }
-
-  /**
-   * Rejects a GitHub pending deployment on behalf of a user. Symmetric to
-   * {@link #approveDeploymentOnBehalfOfUser(String, long, Long, String, String)} — sets
-   * {@code state: rejected}, which causes GitHub to mark the workflow run as failed for everyone.
-   */
-  public void rejectDeploymentOnBehalfOfUser(
-      String repoNameWithOwner,
-      long runId,
-      Long environmentId,
-      String githubUserLogin,
-      String comment)
-      throws IOException {
-    reviewPendingDeployment(
-        repoNameWithOwner, runId, environmentId, githubUserLogin, "rejected", comment);
-  }
-
-  private void reviewPendingDeployment(
-      String repoNameWithOwner,
-      long runId,
-      Long environmentId,
-      String githubUserLogin,
-      String state,
-      String comment)
-      throws IOException {
-    Map<String, Object> requestPayload =
-        Map.of(
-            "environment_ids", List.of(environmentId),
-            "state", state,
-            "comment", comment == null ? "" : comment);
-
-    String jsonPayload = objectMapper.writeValueAsString(requestPayload);
-
-    String url =
-        String.format(
-            "https://api.github.com/repos/%s/actions/runs/%d/pending_deployments",
-            repoNameWithOwner, runId);
-
-    RequestBody requestBody =
-        RequestBody.create(jsonPayload, MediaType.get("application/json; charset=utf-8"));
-
-    // Fetch a valid GitHub user token, refreshing (or re-seeding) it as needed.
-    String userGithubToken = gitHubUserTokenService.getValidAccessToken(githubUserLogin);
-
-    Request request =
-        new Request.Builder()
-            .url(url)
-            .post(requestBody)
-            .header("Authorization", "Bearer " + userGithubToken)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", GITHUB_API_VERSION)
-            .build();
-
-    try (Response response = okHttpClient.newCall(request).execute()) {
-      if (!response.isSuccessful()) {
-        String errorBody = "No error details";
-        ResponseBody responseBody = response.body();
-        if (responseBody != null) {
-          try {
-            errorBody = responseBody.string();
-          } catch (IOException e) {
-            log.warn("Failed to read error response body", e);
-          }
-        }
-        log.error(
-            "GitHub pending-deployment {} failed for run {}: HTTP {} body={}",
-            state,
-            runId,
-            response.code(),
-            errorBody);
-        throw new GitHubReviewException(
-            response.code(),
-            "GitHub pending-deployment " + state + " failed: HTTP " + response.code());
-      }
-      log.info("Successfully set deployment state '{}' for run ID {}", state, runId);
-    } catch (IOException e) {
-      log.error("Error while setting deployment state '{}': {}", state, e.getMessage());
-      throw e;
-    }
-  }
-
-  /**
    * Extracts workflow context from the workflow-context artifact.
    *
    * @param repositoryId The ID of the repository
@@ -850,53 +653,6 @@ public class GitHubService {
           : root.path("conclusion").asText(null);
       OffsetDateTime updatedAt = parseOffsetDateTime(root.path("updated_at"));
       return Optional.of(new WorkflowRunState(status, conclusion, updatedAt));
-    }
-  }
-
-  /**
-   * Fetches the latest deployment state directly from GitHub.
-   *
-   * @param repoNameWithOwner repository in format "owner/repo"
-   * @param deploymentId deployment ID
-   * @return optional deployment state (empty for 404 / empty status list / no body)
-   * @throws IOException if the GitHub API call fails
-   */
-  public Optional<DeploymentState> getLatestDeploymentState(
-      String repoNameWithOwner, long deploymentId) throws IOException {
-    // get the first item from the list of statuses, which is the latest status for the deployment
-    String url =
-        String.format(
-            "https://api.github.com/repos/%s/deployments/%d/statuses?per_page=1",
-            repoNameWithOwner, deploymentId);
-
-    Request request = getRequestBuilder().url(url).get().build();
-
-    try (Response response = okHttpClient.newCall(request).execute()) {
-      if (response.code() == 404) {
-        log.warn(
-            "Deployment {} not found on GitHub for repository {}",
-            deploymentId,
-            repoNameWithOwner);
-        return Optional.empty();
-      }
-      if (!response.isSuccessful()) {
-        handleErrorResponse(response, "fetch deployment state for deployment " + deploymentId);
-      }
-
-      ResponseBody responseBody = response.body();
-      if (responseBody == null) {
-        return Optional.empty();
-      }
-
-      JsonNode root = objectMapper.readTree(responseBody.string());
-      if (!root.isArray() || root.isEmpty()) {
-        return Optional.empty();
-      }
-
-      JsonNode latest = root.get(0);
-      String state = latest.path("state").asText(null);
-      OffsetDateTime updatedAt = parseOffsetDateTime(latest.path("updated_at"));
-      return Optional.of(new DeploymentState(state, updatedAt));
     }
   }
 

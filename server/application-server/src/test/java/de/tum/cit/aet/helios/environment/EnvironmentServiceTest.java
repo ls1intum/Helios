@@ -14,24 +14,23 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
 import de.tum.cit.aet.helios.deployment.DeploymentRepository;
+import de.tum.cit.aet.helios.deployment.LatestDeploymentUnion;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentSyncService;
 import de.tum.cit.aet.helios.environment.protectionrules.ProtectionRuleRepository;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsService;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.nats.NatsNotificationPublisherService;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.Workflow;
-import de.tum.cit.aet.helios.workflow.WorkflowRepository;
-import de.tum.cit.aet.helios.workflow.WorkflowRun;
-import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -54,15 +53,15 @@ public class EnvironmentServiceTest {
   @Mock private HeliosDeploymentRepository heliosDeploymentRepository;
   @Mock private DeploymentRepository deploymentRepository;
   @Mock private GitRepoSettingsService gitRepoSettingsService;
+  @Mock private GitRepoSettingsRepository gitRepoSettingsRepository;
   @Mock private EnvironmentScheduler environmentScheduler;
-  @Mock private WorkflowRepository workflowRepository;
-  @Mock private WorkflowRunRepository workflowRunRepository;
   @Mock private NatsNotificationPublisherService notificationPublisherService;
   @Mock private ProtectionRuleRepository protectionRuleRepository;
   @Mock private ObjectMapper objectMapper;
   @Mock private GitHubEnvironmentSyncService environmentSyncService;
   @Mock private GitRepoRepository gitRepoRepository;
   @Mock private GitHubService gitHubService;
+  @Mock private AgentRepository agentRepository;
 
   @InjectMocks private EnvironmentService environmentService;
 
@@ -154,7 +153,10 @@ public class EnvironmentServiceTest {
 
     List<EnvironmentDto> result = environmentService.getAllEnvironments();
 
-    EnvironmentDto dto = EnvironmentDto.fromEnvironment(environment);
+    // The project has no enabled Helios Runner, so agentOnline stays empty.
+    EnvironmentDto dto =
+        EnvironmentDto.fromEnvironment(
+            environment, LatestDeploymentUnion.none(), Optional.empty(), null, null);
 
     assertEquals(2, result.size());
     assertEquals(List.of(dto, dto), result);
@@ -166,10 +168,14 @@ public class EnvironmentServiceTest {
     RepositoryContext.setRepositoryId("1");
     when(environmentRepository.findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(1L))
         .thenReturn(List.of(environment, environment));
+    when(agentRepository.existsEnabledInRepository(1L)).thenReturn(true);
 
     List<EnvironmentDto> result = environmentService.getAllEnabledEnvironments();
 
-    EnvironmentDto dto = EnvironmentDto.fromEnvironment(environment);
+    // The project has a Helios Runner, but none serves the environment, so it is offline.
+    EnvironmentDto dto =
+        EnvironmentDto.fromEnvironment(
+            environment, LatestDeploymentUnion.none(), Optional.empty(), null, false);
 
     assertEquals(2, result.size());
     assertEquals(List.of(dto, dto), result);
@@ -370,7 +376,7 @@ public class EnvironmentServiceTest {
   }
 
   @Test
-  public void testMaintainerCanNotUnlockWithActiveDeploymentBeforeTimeout() {
+  public void testMaintainerCanNotUnlockWithActiveDeployment() {
     final User otherUser = new User();
     otherUser.setId(2L);
     environment.setLocked(true);
@@ -395,56 +401,33 @@ public class EnvironmentServiceTest {
   }
 
   @Test
-  public void testMaintainerCanUnlockWithStaleActiveDeployment() {
-    final User otherUser = new User();
-    otherUser.setId(2L);
-    environment.setLocked(true);
-    environment.setLockedBy(otherUser);
-    environment.setLockedAt(OffsetDateTime.now().minusMinutes(30));
-    HeliosDeployment deployment =
-        createHeliosDeployment(
-            HeliosDeployment.Status.WAITING, OffsetDateTime.now().minusMinutes(21));
+  public void testLockOwnerCanNotUnlockWithAnOldActiveDeployment() {
+    // GitHub deployments used to be aged out to UNKNOWN after 20 minutes; nothing is anymore.
+    for (Environment.DeploymentMethod method : Environment.DeploymentMethod.values()) {
+      for (HeliosDeployment.Status status :
+          List.of(
+              HeliosDeployment.Status.WAITING,
+              HeliosDeployment.Status.QUEUED,
+              HeliosDeployment.Status.IN_PROGRESS)) {
+        environment.setLocked(true);
+        environment.setLockedBy(user);
+        environment.setLockedAt(OffsetDateTime.now().minusDays(1));
+        HeliosDeployment deployment =
+            createHeliosDeployment(status, OffsetDateTime.now().minusDays(1));
+        deployment.setDeploymentMethod(method);
 
-    when(authService.getUserFromGithubId()).thenReturn(user);
-    when(authService.isAtLeastMaintainer()).thenReturn(true);
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(environmentRepository.save(any(Environment.class))).thenReturn(environment);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(deployment));
+        when(authService.getUserFromGithubId()).thenReturn(user);
+        when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
+            .thenReturn(Optional.of(environment));
+        when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
+            .thenReturn(Optional.of(deployment));
 
-    EnvironmentDto result = environmentService.unlockEnvironment(1L);
-
-    assertNotNull(result);
-    assertFalse(result.locked());
-    assertEquals(HeliosDeployment.Status.UNKNOWN, deployment.getStatus());
-    verify(heliosDeploymentRepository, times(1)).save(deployment);
-    verify(environmentRepository, times(1)).save(any(Environment.class));
-  }
-
-  @Test
-  public void testLockOwnerCanUnlockWithStaleActiveDeployment() {
-    environment.setLocked(true);
-    environment.setLockedBy(user);
-    environment.setLockedAt(OffsetDateTime.now().minusMinutes(30));
-    HeliosDeployment deployment =
-        createHeliosDeployment(
-            HeliosDeployment.Status.IN_PROGRESS, OffsetDateTime.now().minusMinutes(21));
-
-    when(authService.getUserFromGithubId()).thenReturn(user);
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(environmentRepository.save(any(Environment.class))).thenReturn(environment);
-    when(heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment))
-        .thenReturn(Optional.of(deployment));
-
-    EnvironmentDto result = environmentService.unlockEnvironment(1L);
-
-    assertNotNull(result);
-    assertFalse(result.locked());
-    assertEquals(HeliosDeployment.Status.UNKNOWN, deployment.getStatus());
-    verify(heliosDeploymentRepository, times(1)).save(deployment);
-    verify(environmentRepository, times(1)).save(any(Environment.class));
+        assertThrows(DeploymentException.class, () -> environmentService.unlockEnvironment(1L));
+        assertEquals(status, deployment.getStatus());
+      }
+    }
+    verify(heliosDeploymentRepository, never()).save(any());
+    verify(environmentRepository, never()).save(any(Environment.class));
   }
 
   @Test
@@ -581,15 +564,10 @@ public class EnvironmentServiceTest {
 
   @Test
   public void testUpdateEnvironment() {
-    final Workflow wf = new Workflow();
-    wf.setId(1L);
-    wf.setRepository(gitRepository);
     final Long threshold = 10L;
 
     when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
         .thenReturn(Optional.of(environment));
-    when(workflowRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(wf));
 
     environment.setEnabled(false);
     environment.setType(Environment.Type.PRODUCTION);
@@ -597,7 +575,6 @@ public class EnvironmentServiceTest {
     environment.setInstalledApps(List.of("app"));
     environment.setDescription("blah");
     environment.setServerUrl("serverUrl");
-    environment.setDeploymentWorkflow(wf);
     environment.setLockExpirationThreshold(threshold);
     environment.setLockReservationThreshold(threshold);
 
@@ -610,13 +587,11 @@ public class EnvironmentServiceTest {
     assertEquals(1, environmentDto.get().installedApps().size());
     assertEquals("app", environmentDto.get().installedApps().get(0));
     assertEquals(Environment.Type.PRODUCTION, environmentDto.get().type());
-    assertEquals(wf.getId(), environmentDto.get().deploymentWorkflow().id());
     assertEquals(threshold, environmentDto.get().lockExpirationThreshold());
     assertEquals(threshold, environmentDto.get().lockReservationThreshold());
     assertFalse(environmentDto.get().enabled());
 
     verify(environmentRepository, times(1)).findByIdAndRepositoryRepositoryId(1L, 1L);
-    verify(workflowRepository, times(1)).findByIdAndRepositoryRepositoryId(1L, 1L);
   }
 
   @Test
@@ -639,150 +614,6 @@ public class EnvironmentServiceTest {
     }
 
     verify(environmentSyncService, times(0)).removeDeletedEnvironments(any(), any());
-  }
-
-  @Test
-  public void testUpdateEnvironmentWithRequiredPreDeploymentWorkflows() {
-    final Workflow deploymentWorkflow = new Workflow();
-    deploymentWorkflow.setId(1L);
-    deploymentWorkflow.setRepository(gitRepository);
-
-    final Workflow requiredWorkflow = new Workflow();
-    requiredWorkflow.setId(2L);
-    requiredWorkflow.setName("Build");
-    requiredWorkflow.setRepository(gitRepository);
-
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(workflowRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(deploymentWorkflow));
-    when(workflowRepository.findById(2L)).thenReturn(Optional.of(requiredWorkflow));
-
-    environment.setDeploymentWorkflow(deploymentWorkflow);
-    environment.setRequiredPreDeploymentWorkflows(List.of(requiredWorkflow));
-
-    Optional<EnvironmentDto> environmentDto =
-        environmentService.updateEnvironment(1L, EnvironmentDto.fromEnvironment(environment));
-
-    assertTrue(environmentDto.isPresent());
-    assertEquals(1, environmentDto.get().requiredPreDeploymentWorkflows().size());
-    assertEquals(
-        requiredWorkflow.getId(),
-        environmentDto.get().requiredPreDeploymentWorkflows().get(0).id());
-  }
-
-  @Test
-  public void testUpdateEnvironmentRejectsDeploymentWorkflowAsRequiredPreDeploymentWorkflow() {
-    final Workflow deploymentWorkflow = new Workflow();
-    deploymentWorkflow.setId(1L);
-    deploymentWorkflow.setName("Deploy");
-    deploymentWorkflow.setRepository(gitRepository);
-
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(workflowRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(deploymentWorkflow));
-    when(workflowRepository.findById(1L)).thenReturn(Optional.of(deploymentWorkflow));
-
-    environment.setDeploymentWorkflow(deploymentWorkflow);
-    environment.setRequiredPreDeploymentWorkflows(List.of(deploymentWorkflow));
-
-    Exception exception =
-        assertThrows(
-            EnvironmentException.class,
-            () ->
-                environmentService.updateEnvironment(
-                    1L, EnvironmentDto.fromEnvironment(environment)));
-
-    assertTrue(
-        exception.getMessage().contains("deployment workflow cannot also be configured"));
-  }
-
-  @Test
-  public void testGetDeploymentReadinessReturnsReadyForSuccessfulRequiredWorkflow() {
-    final Workflow requiredWorkflow = new Workflow();
-    requiredWorkflow.setId(2L);
-    requiredWorkflow.setName("Build");
-    requiredWorkflow.setRepository(gitRepository);
-    environment.setRequiredPreDeploymentWorkflows(List.of(requiredWorkflow));
-
-    WorkflowRun workflowRun = new WorkflowRun();
-    workflowRun.setId(99L);
-    workflowRun.setHtmlUrl("https://example.com/run/99");
-    workflowRun.setStatus(WorkflowRun.Status.COMPLETED);
-    workflowRun.setConclusion(Optional.of(WorkflowRun.Conclusion.SUCCESS));
-
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(
-            workflowRunRepository
-                .findLatestForDeploymentReadiness(
-                    eq(2L), eq(1L), eq("develop"), eq("abc123"), any()))
-        .thenReturn(List.of(workflowRun));
-
-    EnvironmentDeploymentReadinessDto readiness =
-        environmentService.getDeploymentReadiness(1L, "develop", "abc123");
-
-    assertEquals(EnvironmentDeploymentReadinessDto.Status.READY, readiness.status());
-    assertEquals(1, readiness.workflows().size());
-    assertEquals(
-        EnvironmentDeploymentReadinessDto.WorkflowStatus.READY,
-        readiness.workflows().get(0).status());
-  }
-
-  @Test
-  public void testGetDeploymentReadinessReturnsWaitingForRunningRequiredWorkflow() {
-    final Workflow requiredWorkflow = new Workflow();
-    requiredWorkflow.setId(2L);
-    requiredWorkflow.setName("Build");
-    requiredWorkflow.setRepository(gitRepository);
-    environment.setRequiredPreDeploymentWorkflows(List.of(requiredWorkflow));
-
-    WorkflowRun workflowRun = new WorkflowRun();
-    workflowRun.setId(100L);
-    workflowRun.setHtmlUrl("https://example.com/run/100");
-    workflowRun.setStatus(WorkflowRun.Status.IN_PROGRESS);
-
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(
-            workflowRunRepository
-                .findLatestForDeploymentReadiness(
-                    eq(2L), eq(1L), eq("develop"), eq("abc123"), any()))
-        .thenReturn(List.of(workflowRun));
-
-    EnvironmentDeploymentReadinessDto readiness =
-        environmentService.getDeploymentReadiness(1L, "develop", "abc123");
-
-    assertEquals(EnvironmentDeploymentReadinessDto.Status.WAITING, readiness.status());
-    assertEquals(
-        EnvironmentDeploymentReadinessDto.WorkflowStatus.WAITING,
-        readiness.workflows().get(0).status());
-  }
-
-  @Test
-  public void testGetDeploymentReadinessReturnsMissingRunWhenNoMatchingWorkflowRunExists() {
-    final Workflow requiredWorkflow = new Workflow();
-    requiredWorkflow.setId(2L);
-    requiredWorkflow.setName("Build");
-    requiredWorkflow.setRepository(gitRepository);
-    environment.setRequiredPreDeploymentWorkflows(List.of(requiredWorkflow));
-
-    when(environmentRepository.findByIdAndRepositoryRepositoryId(1L, 1L))
-        .thenReturn(Optional.of(environment));
-    when(
-            workflowRunRepository
-                .findLatestForDeploymentReadiness(
-                    eq(2L), eq(1L), eq("develop"), eq("abc123"), any()))
-        .thenReturn(List.of());
-
-    EnvironmentDeploymentReadinessDto readiness =
-        environmentService.getDeploymentReadiness(1L, "develop", "abc123");
-
-    assertEquals(EnvironmentDeploymentReadinessDto.Status.MISSING_RUN, readiness.status());
-    assertEquals(
-        EnvironmentDeploymentReadinessDto.WorkflowStatus.MISSING_RUN,
-        readiness.workflows().get(0).status());
   }
 
   private HeliosDeployment createHeliosDeployment(

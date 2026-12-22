@@ -239,6 +239,17 @@ public class LatestDeploymentUnion {
     return null;
   }
 
+  /**
+   * Whether a cancellation of the Helios deployment was requested and not yet carried out; null
+   * when there is no Helios deployment behind this one (for example a plain GitHub deployment).
+   */
+  public Boolean getCancelRequested() {
+    if (hasMatchingHeliosDeployment()) {
+      return heliosDeployment.isCancelRequested();
+    }
+    return null;
+  }
+
   public OffsetDateTime getDeployJobStartedAt() {
     if (hasTimingHeliosDeployment()) {
       return heliosDeployment.getDeployJobStartedAt();
@@ -315,6 +326,14 @@ public class LatestDeploymentUnion {
     } else {
       return null;
     }
+  }
+
+  /**
+   * Whether a Helios Runner agent runs this deployment. GitHub deployments are not, and neither are
+   * historical Helios deployments that dispatched a GitHub workflow (deployment method GITHUB).
+   */
+  public boolean isAgentDeployment() {
+    return isHeliosDeployment() && heliosDeployment.isAgentDeployment();
   }
 
   public static enum DeploymentType {

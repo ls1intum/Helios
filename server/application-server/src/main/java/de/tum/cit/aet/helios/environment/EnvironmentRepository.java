@@ -2,10 +2,13 @@ package de.tum.cit.aet.helios.environment;
 
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettings;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -23,6 +26,16 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
   @Query("UPDATE Environment e SET e.statusChangedAt = :statusChangedAt WHERE e.id = :id")
   int updateStatusChangedAt(
       @Param("id") Long id, @Param("statusChangedAt") Instant statusChangedAt);
+
+  /** Sets only deployedAt, bypassing the {@code @Version} check like the update above. */
+  @Modifying
+  @Query("UPDATE Environment e SET e.deployedAt = :deployedAt WHERE e.id = :id")
+  int updateDeployedAt(@Param("id") Long id, @Param("deployedAt") OffsetDateTime deployedAt);
+
+  /** Row lock taken by the creation of a deployment, so deployments per environment serialize. */
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("SELECT e FROM Environment e WHERE e.id = :id")
+  Optional<Environment> lockById(@Param("id") Long id);
 
   List<Environment> findByRepository(GitRepository repository);
 

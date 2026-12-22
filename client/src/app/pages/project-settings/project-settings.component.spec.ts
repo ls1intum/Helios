@@ -3,7 +3,7 @@ import { ProjectSettingsComponent } from './project-settings.component';
 import { importProvidersFrom, signal } from '@angular/core';
 import { TestModule } from '@app/test.module';
 import { MessageService } from 'primeng/api';
-import { DeploymentWorkflowConfigDto, WorkflowDto, WorkflowGroupDto } from '@app/core/modules/openapi';
+import { WorkflowDto, WorkflowGroupDto } from '@app/core/modules/openapi';
 
 describe('Project settings behavior', () => {
   let component: ProjectSettingsComponent;
@@ -13,7 +13,6 @@ describe('Project settings behavior', () => {
   let groups: ReturnType<typeof signal<WorkflowGroupDto[]>>;
   let pending: ReturnType<typeof signal<boolean>>;
   let error: ReturnType<typeof signal<boolean>>;
-  let deploymentConfig: ReturnType<typeof signal<DeploymentWorkflowConfigDto | undefined>>;
   const workflow = (id: number, fileNameWithExtension: string, state: WorkflowDto['state'] = 'ACTIVE'): WorkflowDto =>
     ({ id, name: fileNameWithExtension, fileNameWithExtension, state }) as WorkflowDto;
   const group = (id: number, name: string, ids: number[] = []): WorkflowGroupDto => ({
@@ -33,10 +32,8 @@ describe('Project settings behavior', () => {
     groups = signal([]);
     pending = signal(true);
     error = signal(false);
-    deploymentConfig = signal(undefined);
     component.fetchWorkflowsQuery = { ...component.fetchWorkflowsQuery, data: workflows, isPending: pending, isError: error } as unknown as typeof component.fetchWorkflowsQuery;
     component.groupsQuery = { ...component.groupsQuery, data: groups, isPending: signal(false), isError: signal(false) } as unknown as typeof component.groupsQuery;
-    component.deploymentWorkflowConfigQuery = { ...component.deploymentWorkflowConfigQuery, data: deploymentConfig } as unknown as typeof component.deploymentWorkflowConfigQuery;
     fixture.detectChanges();
     await fixture.whenStable();
   });
@@ -68,14 +65,15 @@ describe('Project settings behavior', () => {
     expect(fixture.nativeElement.querySelector('input[readonly]').type).toBe('text');
   });
 
-  it('renders the workflow table without label, test type or package name controls', async () => {
+  it('should render the workflow table without label, test type, package name or deployment job controls', async () => {
     workflows.set([workflow(3, 'ci.yml')]);
     pending.set(false);
     fixture.detectChanges();
     await fixture.whenStable();
     const text = fixture.nativeElement.textContent as string;
     const headers = Array.from(fixture.nativeElement.querySelectorAll('th')).map(th => (th as HTMLElement).textContent?.trim());
-    expect(headers).toEqual(['File Name', 'Workflow Name', 'Status', 'Assign Group', 'Deployment Job']);
+    expect(headers).toEqual(['File Name', 'Workflow Name', 'Status', 'Assign Group']);
+    expect(text).not.toContain('Configure');
     expect(text).not.toContain('Test Types');
     expect(text).not.toContain('Package Name');
     expect(fixture.nativeElement.querySelector('#packageName')).toBeNull();
@@ -181,24 +179,6 @@ describe('Project settings behavior', () => {
     expect(mutate).not.toHaveBeenCalled();
     component.deleteGroup({ groupName: 'Empty', workflows: [] });
     expect(mutate).toHaveBeenCalledExactlyOnceWith({ path: { repositoryId: 42, groupId: 1 } });
-  });
-  it('opens deployment configuration with defaults and applies returned configuration', () => {
-    component.openDeploymentConfig(workflow(3, 'deploy.yml'));
-    expect(component.deploymentConfigDialogVisible).toBe(true);
-    expect(component.deploymentConfigWorkflowId()).toBe(3);
-    expect(component.deploymentConfigForm()).toEqual({ deployJobName: '' });
-    deploymentConfig.set({ deployJobName: 'deploy-production' });
-    fixture.detectChanges();
-    expect(component.deploymentConfigForm()).toEqual({ deployJobName: 'deploy-production' });
-  });
-  it('saves deployment configuration only after a workflow is selected', () => {
-    const mutate = vi.spyOn(component.upsertDeploymentWorkflowConfigMutation, 'mutate').mockImplementation(() => {});
-    component.saveDeploymentConfig();
-    expect(mutate).not.toHaveBeenCalled();
-    component.openDeploymentConfig(workflow(3, 'deploy.yml'));
-    component.setDeploymentConfigField('deployJobName', 'deploy');
-    component.saveDeploymentConfig();
-    expect(mutate).toHaveBeenCalledExactlyOnceWith({ path: { repositoryId: 42, workflowId: 3 }, body: { workflowId: 3, deployJobName: 'deploy' } });
   });
   it('masks absent secrets and rotates only after confirmation', () => {
     const mutate = vi.spyOn(component.rotateSecret, 'mutate').mockImplementation(() => {});

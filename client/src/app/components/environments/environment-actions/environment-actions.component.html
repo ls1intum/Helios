@@ -25,16 +25,24 @@
           >
             <div class="flex items-center">
               <i-tabler name="x" class="w-4 h-4 mr-1.5 shrink-0" />
-              <span>Cancel</span>
+              <span>{{ isCancelling() ? 'Cancelling…' : 'Cancel' }}</span>
             </div>
           </p-button>
         } @else if (!isDeploymentInProgress()) {
-          <p-button class="border-r-2" (click)="onDeploy($event)" [disabled]="!canUserDeploy()" [pTooltip]="getDeployTooltip()" tooltipPosition="top">
+          <p-button class="border-r-2" (click)="onDeploy($event)" [disabled]="!canDeploy()" [pTooltip]="getDeployTooltip()" tooltipPosition="top">
             <div class="flex items-center">
               <i-tabler name="cloud-upload" class="w-4 h-4 mr-1.5 shrink-0" />
               <span>Deploy</span>
             </div>
           </p-button>
+          @if (canUserDeploy() && tumLinkRequired()) {
+            <p-button class="border-r-2" severity="secondary" (click)="onLinkTum($event)" pTooltip="Deploying requires a linked TUM account." tooltipPosition="top">
+              <div class="flex items-center">
+                <i-tabler name="link" class="w-4 h-4 mr-1.5 shrink-0" />
+                <span>Link TUM account</span>
+              </div>
+            </p-button>
+          }
         }
       }
 
@@ -61,22 +69,26 @@
           }
         }
       }
-
-      <!-- Approve Button -->
-      @if (environment().latestDeployment?.state === 'WAITING' && environment().latestDeployment?.workflowRunHtmlUrl) {
-        <p-button
-          severity="success"
-          (click)="openExternalLink($event, $safeNavigationMigration(environment().latestDeployment?.workflowRunHtmlUrl))"
-          pTooltip="Approve deployment on GitHub"
-          tooltipPosition="top"
-        >
-          <div class="flex items-center">
-            <i-tabler name="check" class="w-4 h-4 shrink-0" />
-          </div>
-        </p-button>
-      }
     </p-buttongroup>
   </div>
+
+  @if (deployable() && !isDeploymentInProgress() && canUserDeploy() && playbookMissing()) {
+    @if (playbookGuideLink(); as guideLink) {
+      <a
+        [routerLink]="guideLink"
+        class="text-sm underline underline-offset-2 text-muted-color"
+        pTooltip="Set up an Ansible playbook for the Helios Runner"
+        tooltipPosition="top"
+        data-testid="playbook-missing-hint"
+        (click)="$event.stopPropagation()"
+        >No Ansible playbook configured</a
+      >
+    } @else {
+      <span class="text-sm text-muted-color" pTooltip="Ask a maintainer to set the playbook in Setup Helios Runner." tooltipPosition="top" data-testid="playbook-missing-hint"
+        >No Ansible playbook configured</span
+      >
+    }
+  }
 
   <!-- Edit & Disabled Tag -->
   @if (canViewAllEnvironments()) {

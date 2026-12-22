@@ -32,6 +32,7 @@ public record DeploymentDto(
         deployment.getSha(),
         deployment.getRef(),
         deployment.getTask(),
+        // Playbook fields stay null: this view does not need them.
         EnvironmentDto.fromEnvironment(deployment.getEnvironment()),
         UserInfoDto.fromUser(deployment.getCreator()),
         deployment.getCreatedAt(),

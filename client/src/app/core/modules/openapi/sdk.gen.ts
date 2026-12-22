@@ -5,10 +5,14 @@ import { client } from './client.gen';
 import type {
   ApproveData,
   ApproveResponses,
+  AssignEnvironmentsData,
+  AssignEnvironmentsResponses,
   CancelDeploymentData,
   CancelDeploymentResponses,
   CancelWorkflowRunData,
   CancelWorkflowRunResponses,
+  CreateData,
+  CreateResponses,
   CreateWorkflowGroupData,
   CreateWorkflowGroupResponses,
   DeclineData,
@@ -25,6 +29,8 @@ import type {
   GetActivityHistoryByPullRequestIdResponses,
   GetActivityHistoryByRepositoryIdAndBranchNameData,
   GetActivityHistoryByRepositoryIdAndBranchNameResponses,
+  GetAgentDeploymentLogData,
+  GetAgentDeploymentLogResponses,
   GetAllBranchesData,
   GetAllBranchesResponses,
   GetAllDeploymentsData,
@@ -43,12 +49,8 @@ import type {
   GetCommitByRepositoryIdAndNameResponses,
   GetDeploymentByIdData,
   GetDeploymentByIdResponses,
-  GetDeploymentReadinessData,
-  GetDeploymentReadinessResponses,
   GetDeploymentsByEnvironmentIdData,
   GetDeploymentsByEnvironmentIdResponses,
-  GetDeploymentWorkflowConfigData,
-  GetDeploymentWorkflowConfigResponses,
   GetEnvironmentByIdData,
   GetEnvironmentByIdResponses,
   GetEnvironmentReviewersData,
@@ -87,6 +89,8 @@ import type {
   GetPullRequestsResponses,
   GetRepositoryByIdData,
   GetRepositoryByIdResponses,
+  GetTumIdentityStatusData,
+  GetTumIdentityStatusResponses,
   GetUserPermissionsData,
   GetUserPermissionsResponses,
   GetUserSettingsData,
@@ -105,12 +109,20 @@ import type {
   GetWorkflowsByStateResponses,
   HealthCheckData,
   HealthCheckResponses,
+  ListData,
+  ListResponses,
   LockEnvironmentData,
   LockEnvironmentResponses,
+  LogData,
+  LogResponses,
   MyPendingApprovalsData,
   MyPendingApprovalsResponses,
+  PollData,
+  PollResponses,
   ReconcilePullRequestStateData,
   ReconcilePullRequestStateResponses,
+  RegisterData,
+  RegisterResponses,
   ReRunFailedJobsData,
   ReRunFailedJobsResponses,
   ReRunWorkflowData,
@@ -119,8 +131,12 @@ import type {
   RotateSecretResponses,
   SetBranchPinnedByRepositoryIdAndNameAndUserIdData,
   SetBranchPinnedByRepositoryIdAndNameAndUserIdResponses,
+  SetEnabledData,
+  SetEnabledResponses,
   SetPrPinnedByNumberData,
   SetPrPinnedByNumberResponses,
+  StatusData,
+  StatusResponses,
   SyncEnvironmentsData,
   SyncEnvironmentsResponses,
   SyncWorkflowsByRepositoryIdData,
@@ -141,8 +157,6 @@ import type {
   UpdateWorkflowGroupsResponses,
   UpdateWorkflowLabelData,
   UpdateWorkflowLabelResponses,
-  UpsertDeploymentWorkflowConfigData,
-  UpsertDeploymentWorkflowConfigResponses,
 } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
@@ -164,26 +178,6 @@ export const updateWorkflowLabel = <ThrowOnError extends boolean = false>(
 ): RequestResult<UpdateWorkflowLabelResponses, unknown, ThrowOnError> =>
   (options.client ?? client).put<UpdateWorkflowLabelResponses, unknown, ThrowOnError>({
     url: '/api/workflows/{workflowId}/label',
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
-  });
-
-export const getDeploymentWorkflowConfig = <ThrowOnError extends boolean = false>(
-  options: Options<GetDeploymentWorkflowConfigData, ThrowOnError>
-): RequestResult<GetDeploymentWorkflowConfigResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).get<GetDeploymentWorkflowConfigResponses, unknown, ThrowOnError>({
-    url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config',
-    ...options,
-  });
-
-export const upsertDeploymentWorkflowConfig = <ThrowOnError extends boolean = false>(
-  options: Options<UpsertDeploymentWorkflowConfigData, ThrowOnError>
-): RequestResult<UpsertDeploymentWorkflowConfigResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).put<UpsertDeploymentWorkflowConfigResponses, unknown, ThrowOnError>({
-    url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config',
     ...options,
     headers: {
       'Content-Type': 'application/json',
@@ -251,6 +245,28 @@ export const extendEnvironmentLock = <ThrowOnError extends boolean = false>(
   options: Options<ExtendEnvironmentLockData, ThrowOnError>
 ): RequestResult<ExtendEnvironmentLockResponses, unknown, ThrowOnError> =>
   (options.client ?? client).put<ExtendEnvironmentLockResponses, unknown, ThrowOnError>({ url: '/api/environments/{id}/extend-lock', ...options });
+
+export const assignEnvironments = <ThrowOnError extends boolean = false>(
+  options: Options<AssignEnvironmentsData, ThrowOnError>
+): RequestResult<AssignEnvironmentsResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).put<AssignEnvironmentsResponses, unknown, ThrowOnError>({
+    url: '/api/agents/{id}/environments',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const setEnabled = <ThrowOnError extends boolean = false>(options: Options<SetEnabledData, ThrowOnError>): RequestResult<SetEnabledResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).put<SetEnabledResponses, unknown, ThrowOnError>({
+    url: '/api/agents/{id}/enabled',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
 
 export const reRunWorkflow = <ThrowOnError extends boolean = false>(
   options: Options<ReRunWorkflowData, ThrowOnError>
@@ -388,6 +404,52 @@ export const setBranchPinnedByRepositoryIdAndNameAndUserId = <ThrowOnError exten
 ): RequestResult<SetBranchPinnedByRepositoryIdAndNameAndUserIdResponses, unknown, ThrowOnError> =>
   (options.client ?? client).post<SetBranchPinnedByRepositoryIdAndNameAndUserIdResponses, unknown, ThrowOnError>({ url: '/api/branches/repository/{repoId}/pin', ...options });
 
+export const list = <ThrowOnError extends boolean = false>(options?: Options<ListData, ThrowOnError>): RequestResult<ListResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<ListResponses, unknown, ThrowOnError>({ url: '/api/agents', ...options });
+
+export const create = <ThrowOnError extends boolean = false>(options: Options<CreateData, ThrowOnError>): RequestResult<CreateResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<CreateResponses, unknown, ThrowOnError>({
+    url: '/api/agents',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const register = <ThrowOnError extends boolean = false>(options: Options<RegisterData, ThrowOnError>): RequestResult<RegisterResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<RegisterResponses, unknown, ThrowOnError>({
+    url: '/api/agent/register',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const poll = <ThrowOnError extends boolean = false>(options?: Options<PollData, ThrowOnError>): RequestResult<PollResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).post<PollResponses, unknown, ThrowOnError>({ url: '/api/agent/poll', ...options });
+
+export const status = <ThrowOnError extends boolean = false>(options: Options<StatusData, ThrowOnError>): RequestResult<StatusResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<StatusResponses, unknown, ThrowOnError>({
+    url: '/api/agent/jobs/{id}/status',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const log = <ThrowOnError extends boolean = false>(options: Options<LogData, ThrowOnError>): RequestResult<LogResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<LogResponses, unknown, ThrowOnError>({
+    url: '/api/agent/jobs/{id}/log',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
 export const healthCheck = <ThrowOnError extends boolean = false>(options?: Options<HealthCheckData, ThrowOnError>): RequestResult<HealthCheckResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<HealthCheckResponses, unknown, ThrowOnError>({ url: '/status/health', ...options });
 
@@ -435,6 +497,11 @@ export const getUserPermissions = <ThrowOnError extends boolean = false>(
   options?: Options<GetUserPermissionsData, ThrowOnError>
 ): RequestResult<GetUserPermissionsResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<GetUserPermissionsResponses, unknown, ThrowOnError>({ url: '/api/user-permissions', ...options });
+
+export const getTumIdentityStatus = <ThrowOnError extends boolean = false>(
+  options?: Options<GetTumIdentityStatusData, ThrowOnError>
+): RequestResult<GetTumIdentityStatusResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<GetTumIdentityStatusResponses, unknown, ThrowOnError>({ url: '/api/user-permissions/tum', ...options });
 
 export const getGroupsWithWorkflows = <ThrowOnError extends boolean = false>(
   options: Options<GetGroupsWithWorkflowsData, ThrowOnError>
@@ -499,11 +566,6 @@ export const getEnvironmentReviewers = <ThrowOnError extends boolean = false>(
 ): RequestResult<GetEnvironmentReviewersResponses, unknown, ThrowOnError> =>
   (options.client ?? client).get<GetEnvironmentReviewersResponses, unknown, ThrowOnError>({ url: '/api/environments/{environmentId}/reviewers', ...options });
 
-export const getDeploymentReadiness = <ThrowOnError extends boolean = false>(
-  options: Options<GetDeploymentReadinessData, ThrowOnError>
-): RequestResult<GetDeploymentReadinessResponses, unknown, ThrowOnError> =>
-  (options.client ?? client).get<GetDeploymentReadinessResponses, unknown, ThrowOnError>({ url: '/api/environments/{environmentId}/deployment-readiness', ...options });
-
 export const getEnvironmentsByUserLocking = <ThrowOnError extends boolean = false>(
   options?: Options<GetEnvironmentsByUserLockingData, ThrowOnError>
 ): RequestResult<GetEnvironmentsByUserLockingResponses, unknown, ThrowOnError> =>
@@ -556,6 +618,11 @@ export const myPendingApprovals = <ThrowOnError extends boolean = false>(
   options?: Options<MyPendingApprovalsData, ThrowOnError>
 ): RequestResult<MyPendingApprovalsResponses, unknown, ThrowOnError> =>
   (options?.client ?? client).get<MyPendingApprovalsResponses, unknown, ThrowOnError>({ url: '/api/deployments/pending-approvals', ...options });
+
+export const getAgentDeploymentLog = <ThrowOnError extends boolean = false>(
+  options: Options<GetAgentDeploymentLogData, ThrowOnError>
+): RequestResult<GetAgentDeploymentLogResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<GetAgentDeploymentLogResponses, unknown, ThrowOnError>({ url: '/api/deployments/helios/{id}/log', ...options });
 
 export const getDeploymentsByEnvironmentId = <ThrowOnError extends boolean = false>(
   options: Options<GetDeploymentsByEnvironmentIdData, ThrowOnError>

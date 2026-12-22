@@ -79,18 +79,18 @@ public class GitHubDataSyncService {
 
       logSeparator();
       var step1Start = Instant.now();
-      log.info("Repository: {} --> [Step 1/9] Syncing Repository", repositoryNameWithOwner);
+      log.info("Repository: {} --> [Step 1/8] Syncing Repository", repositoryNameWithOwner);
       Optional<GHRepository> optionalRepository =
           dataSyncOrchestrator.syncRepository(repositoryNameWithOwner);
       var step1Duration = Duration.between(step1Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 1/9] Completed Syncing " + "(Took: {} ms)",
+          "Repository: {} --> [Step 1/8] Completed Syncing " + "(Took: {} ms)",
           repositoryNameWithOwner,
           step1Duration);
 
       if (optionalRepository.isEmpty()) {
         log.error(
-            "Repository: {} --> [Step 1/9] Syncing Repository Failed. "
+            "Repository: {} --> [Step 1/8] Syncing Repository Failed. "
                 + "Skipping the rest of the sync steps.",
             repositoryNameWithOwner);
         syncStatus.setEndTime(OffsetDateTime.now());
@@ -104,11 +104,11 @@ public class GitHubDataSyncService {
       // Sync all labels
       logSeparator();
       var step2Start = Instant.now();
-      log.info("Repository: {} --> [Step 2/9] Syncing Labels...", repositoryNameWithOwner);
+      log.info("Repository: {} --> [Step 2/8] Syncing Labels...", repositoryNameWithOwner);
       dataSyncOrchestrator.syncLabelsOfRepository(ghRepository);
       var step2Duration = Duration.between(step2Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 2/9] Completed Label Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 2/8] Completed Label Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step2Duration);
 
@@ -116,85 +116,71 @@ public class GitHubDataSyncService {
       logSeparator();
       var step3Start = Instant.now();
       log.info(
-          "Repository: {} --> [Step 3/9] Syncing Open Pull Requests...", repositoryNameWithOwner);
+          "Repository: {} --> [Step 3/8] Syncing Open Pull Requests...", repositoryNameWithOwner);
       dataSyncOrchestrator.syncPullRequestsOfRepository(ghRepository);
       var step3Duration = Duration.between(step3Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 3/9] Completed Pull Request Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 3/8] Completed Pull Request Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step3Duration);
 
       // Sync environments
       logSeparator();
       var step4Start = Instant.now();
-      log.info("Repository: {} --> [Step 4/9] Syncing Environments...", repositoryNameWithOwner);
+      log.info("Repository: {} --> [Step 4/8] Syncing Environments...", repositoryNameWithOwner);
       dataSyncOrchestrator.syncEnvironmentsOfRepository(ghRepository);
       var step4Duration = Duration.between(step4Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 4/9] Completed Environment Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 4/8] Completed Environment Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step4Duration);
 
-      // Sync deployments
+      // Sync workflows
       logSeparator();
       var step5Start = Instant.now();
-      log.info(
-          "Repository: {} --> [Step 5/9] Syncing Deployments (Cutoff: {})",
-          repositoryNameWithOwner,
-          cutoffDate);
-      dataSyncOrchestrator.syncDeploymentsOfRepository(ghRepository, Optional.of(cutoffDate));
+      log.info("Repository: {} --> [Step 5/8] Syncing Workflows...", repositoryNameWithOwner);
+      dataSyncOrchestrator.syncWorkflowsOfRepository(ghRepository);
       var step5Duration = Duration.between(step5Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 5/9] Completed Deployment Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 5/8] Completed Workflow Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step5Duration);
 
-      // Sync workflows
+      // Sync branches
       logSeparator();
       var step6Start = Instant.now();
-      log.info("Repository: {} --> [Step 6/9] Syncing Workflows...", repositoryNameWithOwner);
-      dataSyncOrchestrator.syncWorkflowsOfRepository(ghRepository);
+      log.info("Repository: {} --> [Step 6/8] Syncing Branches...", repositoryNameWithOwner);
+      dataSyncOrchestrator.syncBranchesOfRepository(ghRepository);
       var step6Duration = Duration.between(step6Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 6/9] Completed Workflow Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 6/8] Completed Branch Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step6Duration);
 
-      // Sync branches
+      // Sync commits
       logSeparator();
       var step7Start = Instant.now();
-      log.info("Repository: {} --> [Step 7/9] Syncing Branches...", repositoryNameWithOwner);
-      dataSyncOrchestrator.syncBranchesOfRepository(ghRepository);
+      log.info("Repository: {} --> [Step 7/8] Syncing Commits...", repositoryNameWithOwner);
+      dataSyncOrchestrator.syncCommitsOfRepository(ghRepository);
       var step7Duration = Duration.between(step7Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 7/9] Completed Branch Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 7/8] Completed Commit Sync. (Took: {} ms)",
           repositoryNameWithOwner,
           step7Duration);
 
-      // Sync commits
-      logSeparator();
-      var step8Start = Instant.now();
-      log.info("Repository: {} --> [Step 8/9] Syncing Commits...", repositoryNameWithOwner);
-      dataSyncOrchestrator.syncCommitsOfRepository(ghRepository);
-      var step8Duration = Duration.between(step8Start, Instant.now()).toMillis();
-      log.info(
-          "Repository: {} --> [Step 8/9] Completed Commit Sync. (Took: {} ms)",
-          repositoryNameWithOwner,
-          step8Duration);
-
       // Sync workflow runs
       logSeparator();
-      var step9Start = Instant.now();
+      var step8Start = Instant.now();
       log.info(
-          "Repository: {} --> [Step 9/9] Syncing Workflow Runs (Cutoff: {})",
+          "Repository: {} --> [Step 8/8] Syncing Workflow Runs (Cutoff: {})",
           repositoryNameWithOwner,
           cutoffDate);
       dataSyncOrchestrator.syncRunsOfRepository(ghRepository, Optional.of(cutoffDate));
-      var step9Duration = Duration.between(step9Start, Instant.now()).toMillis();
+      var step8Duration = Duration.between(step8Start, Instant.now()).toMillis();
       log.info(
-          "Repository: {} --> [Step 9/9] Completed Workflow Run Sync. (Took: {} ms)",
+          "Repository: {} --> [Step 8/8] Completed Workflow Run Sync. (Took: {} ms)",
           repositoryNameWithOwner,
-          step9Duration);
+          step8Duration);
 
       // CHECKSTYLE.OFF: VariableDeclarationUsageDistance
       var endTime = OffsetDateTime.now();
@@ -212,7 +198,6 @@ public class GitHubDataSyncService {
       log.info("Repository: {} --> Step 6 took: {} ms", repositoryNameWithOwner, step6Duration);
       log.info("Repository: {} --> Step 7 took: {} ms", repositoryNameWithOwner, step7Duration);
       log.info("Repository: {} --> Step 8 took: {} ms", repositoryNameWithOwner, step8Duration);
-      log.info("Repository: {} --> Step 9 took: {} ms", repositoryNameWithOwner, step9Duration);
       log.info(
           "Repository: {} --> Total Duration: {} seconds",
           repositoryNameWithOwner,

@@ -1,0 +1,92 @@
+name: Helios Agent
+
+on:
+  pull_request:
+    paths:
+      - 'agent/**'
+      - '.github/workflows/agent.yml'
+  push:
+    branches:
+      - staging
+    paths:
+      - 'agent/**'
+      - '.github/workflows/agent.yml'
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Setup Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Check formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test -race ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        goarch: [amd64, arm64]
+    defaults:
+      run:
+        working-directory: agent
+    env:
+      CGO_ENABLED: '0'
+      GOOS: linux
+      GOARCH: ${{ matrix.goarch }}
+      # Bound to an env var so it is never interpolated directly into a shell command.
+      VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Setup Go
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+      - name: Build
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+            -o "dist/helios-agent-linux-${GOARCH}" ./cmd/helios-agent
+          (cd dist && sha256sum "helios-agent-linux-${GOARCH}" > "helios-agent-linux-${GOARCH}.sha256")
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: helios-agent-linux-${{ matrix.goarch }}
+          path: agent/dist/
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: helios-agent-linux-*
+          path: dist
+          merge-multiple: true
+      - name: Attach binaries to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

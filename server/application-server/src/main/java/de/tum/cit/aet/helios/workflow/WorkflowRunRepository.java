@@ -153,20 +153,6 @@ public interface WorkflowRunRepository
   List<WorkflowRun> findByHeadBranchAndHeadShaAndRepositoryRepositoryId(
       String branch, String headSha, Long repositoryId);
 
-  @Query(
-      "SELECT wr FROM WorkflowRun wr "
-          + "WHERE wr.workflow.id = :workflowId "
-          + "AND wr.repository.repositoryId = :repositoryId "
-          + "AND wr.headBranch = :headBranch "
-          + "AND wr.headSha = :headSha "
-          + "ORDER BY wr.createdAt DESC")
-  List<WorkflowRun> findLatestForDeploymentReadiness(
-      @Param("workflowId") Long workflowId,
-      @Param("repositoryId") Long repositoryId,
-      @Param("headBranch") String headBranch,
-      @Param("headSha") String headSha,
-      Pageable pageable);
-
   /**
    * Number of workflow runs the max-age cap would delete — dry-run preview of
    * {@link #purgeRunsOlderThan(int, int)}. Same predicate as the delete: older

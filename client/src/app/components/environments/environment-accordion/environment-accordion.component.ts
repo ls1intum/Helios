@@ -1,4 +1,4 @@
-import { Component, inject, input, output, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, input, output, ChangeDetectionStrategy } from '@angular/core';
 import { EnvironmentDeployment, EnvironmentDto } from '@app/core/modules/openapi';
 import { DeploymentStepperComponent } from '../deployment-stepper/deployment-stepper.component';
 import { EnvironmentActionsComponent } from '../environment-actions/environment-actions.component';
@@ -17,10 +17,11 @@ import { RouterLink } from '@angular/router';
 import { EnvironmentStatusTagComponent } from '../environment-status-tag/environment-status-tag.component';
 import { signal } from '@angular/core';
 import { ButtonModule } from 'primeng/button';
-import { GithubLinkButtonComponent } from '@app/components/github-link-button/github-link-button.component';
 import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExternalLink, IconGitPullRequest, IconHistory, IconTag } from 'angular-tabler-icons/icons';
-import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-jobs-status.component';
+import { PermissionService } from '@app/core/services/permission.service';
+import { AgentLogComponent } from '../agent-log/agent-log.component';
+import { hasNoHeliosRunner, isAgentDeployment, isAgentOffline } from '../agent-deployment';
 
 @Component({
   selector: 'app-environment-accordion',
@@ -41,8 +42,7 @@ import { WorkflowJobsStatusComponent } from '../workflow-job-status/workflow-job
     FormsModule,
     RouterLink,
     EnvironmentStatusTagComponent,
-    WorkflowJobsStatusComponent,
-    GithubLinkButtonComponent,
+    AgentLogComponent,
   ],
   providers: [
     provideTablerIcons({
@@ -61,6 +61,8 @@ export class EnvironmentAccordionComponent {
   readonly canViewAllEnvironments = input<boolean>(false);
   readonly timeUntilReservationExpires = input<number | undefined>(undefined);
   readonly isLockedByCurrentUser = input<boolean>(false);
+  /** A cancellation of the latest deployment was sent and has not been answered yet. */
+  readonly cancelPending = input<boolean>(false);
 
   readonly deploy = output<EnvironmentDto>();
   readonly unlock = output<{ event: Event; environment: EnvironmentDto }>();
@@ -71,6 +73,13 @@ export class EnvironmentAccordionComponent {
   showLatestDeployment = signal<boolean>(true);
 
   private datePipe = inject(DatePipe);
+  private permissionService = inject(PermissionService);
+
+  readonly agentOffline = computed(() => isAgentOffline(this.environment()));
+  readonly noHeliosRunner = computed(() => hasNoHeliosRunner(this.environment()));
+  readonly latestDeploymentId = computed(() => this.environment().latestDeployment?.id);
+  /** The log is only readable with write permission (the server enforces the same rule). */
+  readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());
 
   onDeploy(event: Event) {
     event.stopPropagation();

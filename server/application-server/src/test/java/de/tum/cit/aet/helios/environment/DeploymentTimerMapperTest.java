@@ -142,6 +142,51 @@ class DeploymentTimerMapperTest {
     assertEquals(StepMode.NONE, timer.steps().get(0).mode());
   }
 
+  @Test
+  void deploymentWithoutHistoryUsesRunnerDefaults() {
+    // Historical GitHub deployments (before 2.0.0) use the same defaults.
+    for (Environment.DeploymentMethod method : Environment.DeploymentMethod.values()) {
+      HeliosDeployment deployment = deployment(HeliosDeployment.Status.IN_PROGRESS);
+      deployment.setDeploymentMethod(method);
+      deployment.setWorkflowStartedAt(WORKFLOW_STARTED_AT);
+
+      DeploymentTimerDto timer =
+          DeploymentTimerMapper.fromUnion(
+              LatestDeploymentUnion.heliosDeployment(deployment), null);
+
+      assertEquals(Integer.valueOf(15), timer.steps().get(0).estimateSeconds());
+      assertEquals(Integer.valueOf(300), timer.steps().get(1).estimateSeconds());
+    }
+  }
+
+  @Test
+  void veryShortHistoricalEstimatesAreRaisedToTheMinimum() {
+    HeliosDeployment deployment = deployment(HeliosDeployment.Status.IN_PROGRESS);
+    deployment.setWorkflowStartedAt(WORKFLOW_STARTED_AT);
+
+    DeploymentTimerDto timer =
+        DeploymentTimerMapper.fromUnion(
+            LatestDeploymentUnion.heliosDeployment(deployment),
+            new DeploymentDurationEstimate(2.0, 3.0));
+
+    assertEquals(Integer.valueOf(5), timer.steps().get(0).estimateSeconds());
+    assertEquals(Integer.valueOf(5), timer.steps().get(1).estimateSeconds());
+  }
+
+  @Test
+  void keepsShortHistoricalPreDeployEstimate() {
+    HeliosDeployment deployment = deployment(HeliosDeployment.Status.IN_PROGRESS);
+    deployment.setWorkflowStartedAt(WORKFLOW_STARTED_AT);
+
+    DeploymentTimerDto timer =
+        DeploymentTimerMapper.fromUnion(
+            LatestDeploymentUnion.heliosDeployment(deployment),
+            new DeploymentDurationEstimate(8.0, 200.0));
+
+    assertEquals(Integer.valueOf(8), timer.steps().get(0).estimateSeconds());
+    assertEquals(Integer.valueOf(200), timer.steps().get(1).estimateSeconds());
+  }
+
   private HeliosDeployment deployment(HeliosDeployment.Status status) {
     HeliosDeployment deployment = new HeliosDeployment();
     deployment.setId(1L);

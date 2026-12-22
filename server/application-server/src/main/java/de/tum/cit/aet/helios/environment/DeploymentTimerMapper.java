@@ -13,16 +13,17 @@ import java.util.List;
 
 public final class DeploymentTimerMapper {
 
-  private static final int PULL_REQUEST_PRE_DEPLOY_DEFAULT_SECONDS = 2 * 60;
-  private static final int BRANCH_PRE_DEPLOY_DEFAULT_SECONDS = 11 * 60;
-  private static final int DEPLOY_DEFAULT_SECONDS = 4 * 60;
-  private static final int MIN_HISTORICAL_ESTIMATE_SECONDS = 30;
+  // Helios Runner: PRE-DEPLOYMENT is only the agent updating its deployment repository (no build).
+  // Historical GitHub deployments (before 2.0.0) use the same defaults.
+  private static final int PRE_DEPLOY_DEFAULT_SECONDS = 15;
+  private static final int DEPLOY_DEFAULT_SECONDS = 5 * 60;
+  private static final int MIN_HISTORICAL_ESTIMATE_SECONDS = 5;
 
   private DeploymentTimerMapper() {}
 
   public static DeploymentTimerDto fromUnion(
       LatestDeploymentUnion union, DeploymentDurationEstimate estimate) {
-    int preDeployEstimate = resolvePreDeployEstimateSeconds(union, estimate);
+    int preDeployEstimate = resolvePreDeployEstimateSeconds(estimate);
     int deployEstimate = resolveDeployEstimateSeconds(estimate);
     OffsetDateTime workflowStartedAt = union.getWorkflowStartedAt();
     OffsetDateTime deployJobStartedAt = union.getDeployJobStartedAt();
@@ -191,8 +192,7 @@ public final class DeploymentTimerMapper {
     };
   }
 
-  private static int resolvePreDeployEstimateSeconds(
-      LatestDeploymentUnion union, DeploymentDurationEstimate estimate) {
+  private static int resolvePreDeployEstimateSeconds(DeploymentDurationEstimate estimate) {
     Integer historicalEstimate =
         estimate != null && estimate.medianPreDeployDurationSeconds() != null
             ? (int) Math.round(estimate.medianPreDeployDurationSeconds())
@@ -200,9 +200,7 @@ public final class DeploymentTimerMapper {
     if (historicalEstimate != null && historicalEstimate > 0) {
       return Math.max(historicalEstimate, MIN_HISTORICAL_ESTIMATE_SECONDS);
     }
-    return union.getPullRequestNumber() != null || union.getPullRequestName() != null
-        ? PULL_REQUEST_PRE_DEPLOY_DEFAULT_SECONDS
-        : BRANCH_PRE_DEPLOY_DEFAULT_SECONDS;
+    return PRE_DEPLOY_DEFAULT_SECONDS;
   }
 
   private static int resolveDeployEstimateSeconds(DeploymentDurationEstimate estimate) {

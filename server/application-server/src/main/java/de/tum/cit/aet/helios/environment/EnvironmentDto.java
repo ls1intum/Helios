@@ -9,7 +9,6 @@ import de.tum.cit.aet.helios.environment.status.StatusCheckType;
 import de.tum.cit.aet.helios.gitrepo.RepositoryInfoDto;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentDurationEstimate;
 import de.tum.cit.aet.helios.user.UserInfoDto;
-import de.tum.cit.aet.helios.workflow.WorkflowDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -37,18 +36,33 @@ public record EnvironmentDto(
     String serverUrl,
     StatusCheckType statusCheckType,
     String statusUrl,
-    String deploymentWorkflowBranch,
-    List<WorkflowDto> requiredPreDeploymentWorkflows,
     EnvironmentDeployment latestDeployment,
     EnvironmentStatusDto latestStatus,
     UserInfoDto lockedBy,
     OffsetDateTime lockedAt,
     Environment.Type type,
-    WorkflowDto deploymentWorkflow,
     Long lockExpirationThreshold,
     Long lockReservationThreshold,
     OffsetDateTime lockWillExpireAt,
-    OffsetDateTime lockReservationWillExpireAt) {
+    OffsetDateTime lockReservationWillExpireAt,
+    // Output only: every environment uses the Helios Runner, and an update ignores this field.
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY) Environment.DeploymentMethod deploymentMethod,
+    Boolean agentOnline,
+    PlaybookLocationDto playbookOverride,
+    PlaybookLocationDto effectivePlaybook,
+    Boolean effectivePlaybookIsDefault) {
+
+  /**
+   * A Helios Runner playbook location. On update, {@code htmlUrl} is ignored; null leaves the
+   * override unchanged and all three fields empty clear it.
+   */
+  public static record PlaybookLocationDto(
+      String repository, String branch, String path, String htmlUrl) {
+    public static PlaybookLocationDto fromPlaybookLocation(PlaybookLocation location) {
+      return new PlaybookLocationDto(
+          location.repository(), location.branch(), location.path(), location.htmlUrl());
+    }
+  }
 
   public static record EnvironmentStatusDto(
       @NonNull Long id,
@@ -92,8 +106,15 @@ public record EnvironmentDto(
     private final OffsetDateTime deployJobStartedAt;
     private final OffsetDateTime workflowStartedAt;
     @NonNull private final DeploymentType type;
+    /**
+     * True when a Helios Runner agent runs the deployment; false for GitHub deployments, including
+     * historical Helios deployments that dispatched a GitHub workflow.
+     */
+    @NonNull private final Boolean agentDeployment;
     private final Integer estimatedPreDeployDurationSeconds;
     private final Integer estimatedDeployDurationSeconds;
+    /** True once a cancellation of a running Helios Runner deployment was requested. */
+    private final Boolean cancelRequested;
     @Getter(AccessLevel.NONE)
     private final DeploymentTimerDto timer;
 
@@ -137,8 +158,10 @@ public record EnvironmentDto(
           union.getDeployJobStartedAt(),
           union.getWorkflowStartedAt(),
           union.getType(),
+          union.isAgentDeployment(),
           estimatedPreDeploy,
           estimatedDeploy,
+          union.getCancelRequested(),
           DeploymentTimerMapper.fromUnion(union, estimate));
     }
 
@@ -163,12 +186,43 @@ public record EnvironmentDto(
       LatestDeploymentUnion latestUnion,
       Optional<EnvironmentStatus> latestStatus,
       DeploymentDurationEstimate estimate) {
+    return fromEnvironment(environment, latestUnion, latestStatus, estimate, null);
+  }
+
+  /** Like above, with whether an agent serving the environment is online (null when unknown). */
+  public static EnvironmentDto fromEnvironment(
+      Environment environment,
+      LatestDeploymentUnion latestUnion,
+      Optional<EnvironmentStatus> latestStatus,
+      DeploymentDurationEstimate estimate,
+      Boolean agentOnline) {
+    return fromEnvironment(environment, latestUnion, latestStatus, estimate, agentOnline, null);
+  }
+
+  /**
+   * Like above, with the project default playbook location. A null default (the overloads above)
+   * leaves all playbook fields null, so a DTO never shows an effective playbook ignoring it.
+   */
+  public static EnvironmentDto fromEnvironment(
+      Environment environment,
+      LatestDeploymentUnion latestUnion,
+      Optional<EnvironmentStatus> latestStatus,
+      DeploymentDurationEstimate estimate,
+      Boolean agentOnline,
+      Optional<PlaybookLocation> projectDefaultPlaybook) {
     // If union is null or none(), we won't have a 'latestDeployment'
     EnvironmentDeployment envDeployment = null;
     if (latestUnion != null && !latestUnion.isNone()) {
       envDeployment =
           EnvironmentDeployment.fromUnion(latestUnion, estimate);
     }
+
+    Optional<PlaybookLocation> playbookOverride =
+        projectDefaultPlaybook == null ? Optional.empty() : environment.getPlaybookOverride();
+    Optional<PlaybookLocation> effectivePlaybook =
+        projectDefaultPlaybook == null
+            ? Optional.empty()
+            : playbookOverride.or(() -> projectDefaultPlaybook);
 
     return new EnvironmentDto(
         RepositoryInfoDto.fromRepository(environment.getRepository()),
@@ -186,24 +240,20 @@ public record EnvironmentDto(
         environment.getServerUrl(),
         environment.getStatusCheckType(),
         environment.getStatusUrl(),
-        environment.getDeploymentWorkflowBranch(),
-        environment.getRequiredPreDeploymentWorkflows() != null
-            ? environment.getRequiredPreDeploymentWorkflows().stream()
-                .map(WorkflowDto::fromWorkflow)
-                .toList()
-            : List.of(),
         envDeployment,
         latestStatus.map(EnvironmentStatusDto::fromEnvironmentStatus).orElse(null),
         UserInfoDto.fromUser(environment.getLockedBy()),
         environment.getLockedAt(),
         environment.getType(),
-        environment.getDeploymentWorkflow() != null
-            ? WorkflowDto.fromWorkflow(environment.getDeploymentWorkflow())
-            : null,
         environment.getLockExpirationThreshold(),
         environment.getLockReservationThreshold(),
         environment.getLockWillExpireAt(),
-        environment.getLockReservationExpiresAt());
+        environment.getLockReservationExpiresAt(),
+        environment.getDeploymentMethod(),
+        agentOnline,
+        playbookOverride.map(PlaybookLocationDto::fromPlaybookLocation).orElse(null),
+        effectivePlaybook.map(PlaybookLocationDto::fromPlaybookLocation).orElse(null),
+        effectivePlaybook.isPresent() ? playbookOverride.isEmpty() : null);
   }
 
   /** Overload if you just want to create an EnvironmentDto with no "latestDeployment" info. */

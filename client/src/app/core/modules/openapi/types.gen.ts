@@ -4,15 +4,13 @@ export type ClientOptions = {
   baseUrl: `${string}://${string}` | (string & {});
 };
 
-export type DeploymentWorkflowConfigDto = {
-  workflowId?: number;
-  deployJobName?: string;
-};
-
 export type GitRepoSettingsDto = {
   id?: number;
   lockExpirationThreshold?: number;
   lockReservationThreshold?: number;
+  playbookRepository?: string;
+  playbookBranch?: string;
+  playbookPath?: string;
 };
 
 export type WorkflowGroupDto = {
@@ -65,8 +63,10 @@ export type EnvironmentDeployment = {
   deployJobStartedAt?: string;
   workflowStartedAt?: string;
   type: 'GITHUB' | 'HELIOS';
+  agentDeployment: boolean;
   estimatedPreDeployDurationSeconds?: number;
   estimatedDeployDurationSeconds?: number;
+  cancelRequested?: boolean;
   timer?: DeploymentTimerDto;
 };
 
@@ -86,18 +86,20 @@ export type EnvironmentDto = {
   serverUrl?: string;
   statusCheckType?: 'HTTP_STATUS' | 'ARTEMIS_INFO' | 'PUSH_UPDATE';
   statusUrl?: string;
-  deploymentWorkflowBranch?: string;
-  requiredPreDeploymentWorkflows?: Array<WorkflowDto>;
   latestDeployment?: EnvironmentDeployment;
   latestStatus?: EnvironmentStatusDto;
   lockedBy?: UserInfoDto;
   lockedAt?: string;
   type?: 'TEST' | 'STAGING' | 'PRODUCTION';
-  deploymentWorkflow?: WorkflowDto;
   lockExpirationThreshold?: number;
   lockReservationThreshold?: number;
   lockWillExpireAt?: string;
   lockReservationWillExpireAt?: string;
+  readonly deploymentMethod?: 'GITHUB' | 'AGENT';
+  agentOnline?: boolean;
+  playbookOverride?: PlaybookLocationDto;
+  effectivePlaybook?: PlaybookLocationDto;
+  effectivePlaybookIsDefault?: boolean;
 };
 
 export type EnvironmentStatusDto = {
@@ -110,6 +112,13 @@ export type EnvironmentStatusDto = {
   metadata?: {
     [key: string]: unknown;
   };
+};
+
+export type PlaybookLocationDto = {
+  repository?: string;
+  branch?: string;
+  path?: string;
+  htmlUrl?: string;
 };
 
 export type RepositoryInfoDto = {
@@ -134,19 +143,12 @@ export type UserInfoDto = {
   htmlUrl: string;
 };
 
-export type WorkflowDto = {
-  id: number;
-  repository?: RepositoryInfoDto;
-  name: string;
-  path: string;
-  fileNameWithExtension?: string;
-  state: 'ACTIVE' | 'DELETED' | 'DISABLED_FORK' | 'DISABLED_INACTIVITY' | 'DISABLED_MANUALLY' | 'UNKNOWN';
-  url?: string;
-  htmlUrl?: string;
-  badgeUrl?: string;
-  label: 'NONE' | 'TEST';
-  createdAt?: string;
-  updatedAt?: string;
+export type AssignEnvironmentsRequest = {
+  environmentIds?: Array<number>;
+};
+
+export type SetEnabledRequest = {
+  enabled?: boolean;
 };
 
 export type UserSettingsDto = {
@@ -203,7 +205,65 @@ export type DeployRequest = {
 };
 
 export type CancelDeploymentRequest = {
-  workflowRunId: number;
+  heliosDeploymentId: number;
+};
+
+export type CreateAgentRequest = {
+  name: string;
+  environmentIds?: Array<number>;
+};
+
+export type CreateAgentResponse = {
+  id?: number;
+  name?: string;
+  enrollmentToken?: string;
+};
+
+export type RegisterRequest = {
+  enrollmentToken?: string;
+};
+
+export type RegisterResult = {
+  agentToken?: string;
+  agentName?: string;
+};
+
+export type JobDto = {
+  jobId?: number;
+  environmentName?: string;
+  commitSha?: string;
+  requestedBy?: string;
+  playbookRepository?: string;
+  playbookBranch?: string;
+  playbookPath?: string;
+};
+
+export type JobStatusRequest = {
+  status?: 'WAITING' | 'QUEUED' | 'IN_PROGRESS' | 'DEPLOYMENT_SUCCESS' | 'FAILED' | 'IO_ERROR' | 'CANCELLED' | 'UNKNOWN';
+};
+
+export type CancelFlagResponse = {
+  cancelRequested?: boolean;
+};
+
+export type JobLogRequest = {
+  lines?: Array<string>;
+  phase?: 'RUNNING';
+};
+
+export type WorkflowDto = {
+  id: number;
+  repository?: RepositoryInfoDto;
+  name: string;
+  path: string;
+  fileNameWithExtension?: string;
+  state: 'ACTIVE' | 'DELETED' | 'DISABLED_FORK' | 'DISABLED_INACTIVITY' | 'DISABLED_MANUALLY' | 'UNKNOWN';
+  url?: string;
+  htmlUrl?: string;
+  badgeUrl?: string;
+  label: 'NONE' | 'TEST';
+  createdAt?: string;
+  updatedAt?: string;
 };
 
 export type PaginatedWorkflowRunsResponse = {
@@ -248,6 +308,12 @@ export type WorkflowRunDto = {
 export type GitHubRepositoryRoleDto = {
   permission?: 'ADMIN' | 'WRITE' | 'READ' | 'NONE';
   roleName?: string;
+};
+
+export type TumIdentityStatusDto = {
+  required: boolean;
+  linked: boolean;
+  idpAlias: string;
 };
 
 export type LabelInfoDto = {
@@ -385,36 +451,6 @@ export type Reviewer = {
   type?: string;
 };
 
-export type EnvironmentDeploymentReadinessDto = {
-  status?: 'UNCONFIGURED' | 'READY' | 'WAITING' | 'FAILED' | 'MISSING_RUN';
-  workflows?: Array<RequiredWorkflowStatusDto>;
-};
-
-export type RequiredWorkflowStatusDto = {
-  workflowId?: number;
-  workflowName?: string;
-  status?: 'READY' | 'WAITING' | 'FAILED' | 'MISSING_RUN';
-  runId?: number | null;
-  runHtmlUrl?: string | null;
-  runStatus?:
-    | 'QUEUED'
-    | 'IN_PROGRESS'
-    | 'COMPLETED'
-    | 'ACTION_REQUIRED'
-    | 'CANCELLED'
-    | 'FAILURE'
-    | 'NEUTRAL'
-    | 'SKIPPED'
-    | 'STALE'
-    | 'SUCCESS'
-    | 'TIMED_OUT'
-    | 'REQUESTED'
-    | 'WAITING'
-    | 'PENDING'
-    | 'UNKNOWN';
-  runConclusion?: 'ACTION_REQUIRED' | 'CANCELLED' | 'FAILURE' | 'NEUTRAL' | 'SUCCESS' | 'SKIPPED' | 'STALE' | 'TIMED_OUT' | 'STARTUP_FAILURE' | 'UNKNOWN';
-};
-
 export type EnvironmentLockHistoryDto = {
   id: number;
   lockedBy?: UserInfoDto;
@@ -489,8 +525,6 @@ export type ActivityHistoryDto = {
 export type PendingApprovalDto = {
   approvalRequestId?: number;
   deploymentId?: number;
-  workflowRunId?: number;
-  workflowRunHtmlUrl?: string;
   environmentId?: number;
   environmentName?: string;
   repositoryId?: number;
@@ -499,6 +533,11 @@ export type PendingApprovalDto = {
   sourceBranchName?: string;
   sha?: string;
   requestedAt?: string;
+};
+
+export type DeploymentLogResponse = {
+  lines?: Array<string>;
+  truncated?: boolean;
 };
 
 export type CommitInfoDto = {
@@ -534,6 +573,70 @@ export type BranchDetailsDto = {
   repository?: RepositoryInfoDto;
 };
 
+export type AgentDto = {
+  id?: number;
+  name?: string;
+  enabled?: boolean;
+  lastSeenAt?: string;
+  online?: boolean;
+  environmentIds?: Array<number>;
+};
+
+export type EnvironmentDtoWritable = {
+  repository?: RepositoryInfoDto;
+  id: number;
+  name: string;
+  displayName?: string;
+  locked?: boolean;
+  url?: string;
+  htmlUrl?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  enabled?: boolean;
+  installedApps?: Array<string>;
+  description?: string;
+  serverUrl?: string;
+  statusCheckType?: 'HTTP_STATUS' | 'ARTEMIS_INFO' | 'PUSH_UPDATE';
+  statusUrl?: string;
+  latestDeployment?: EnvironmentDeployment;
+  latestStatus?: EnvironmentStatusDto;
+  lockedBy?: UserInfoDto;
+  lockedAt?: string;
+  type?: 'TEST' | 'STAGING' | 'PRODUCTION';
+  lockExpirationThreshold?: number;
+  lockReservationThreshold?: number;
+  lockWillExpireAt?: string;
+  lockReservationWillExpireAt?: string;
+  agentOnline?: boolean;
+  playbookOverride?: PlaybookLocationDto;
+  effectivePlaybook?: PlaybookLocationDto;
+  effectivePlaybookIsDefault?: boolean;
+};
+
+export type EnvironmentLockHistoryDtoWritable = {
+  id: number;
+  lockedBy?: UserInfoDto;
+  unlockedBy?: UserInfoDto;
+  lockedAt?: string | null;
+  unlockedAt?: string | null;
+  environment?: EnvironmentDtoWritable;
+};
+
+export type DeploymentDtoWritable = {
+  id: number;
+  repository?: RepositoryInfoDto;
+  url: string;
+  state?: 'PENDING' | 'WAITING' | 'SUCCESS' | 'ERROR' | 'FAILURE' | 'IN_PROGRESS' | 'QUEUED' | 'INACTIVE' | 'CANCELLED' | 'UNKNOWN';
+  statusesUrl: string;
+  sha: string;
+  ref: string;
+  task: string;
+  environment: EnvironmentDtoWritable;
+  user?: UserInfoDto;
+  createdAt?: string;
+  updatedAt?: string;
+};
+
 export type UpdateWorkflowLabelData = {
   body: 'NONE' | 'TEST';
   path: {
@@ -549,44 +652,6 @@ export type UpdateWorkflowLabelResponses = {
    */
   200: unknown;
 };
-
-export type GetDeploymentWorkflowConfigData = {
-  body?: never;
-  path: {
-    repositoryId: number;
-    workflowId: number;
-  };
-  query?: never;
-  url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config';
-};
-
-export type GetDeploymentWorkflowConfigResponses = {
-  /**
-   * OK
-   */
-  200: DeploymentWorkflowConfigDto;
-};
-
-export type GetDeploymentWorkflowConfigResponse = GetDeploymentWorkflowConfigResponses[keyof GetDeploymentWorkflowConfigResponses];
-
-export type UpsertDeploymentWorkflowConfigData = {
-  body: DeploymentWorkflowConfigDto;
-  path: {
-    repositoryId: number;
-    workflowId: number;
-  };
-  query?: never;
-  url: '/api/settings/{repositoryId}/workflows/{workflowId}/deployment-config';
-};
-
-export type UpsertDeploymentWorkflowConfigResponses = {
-  /**
-   * OK
-   */
-  200: DeploymentWorkflowConfigDto;
-};
-
-export type UpsertDeploymentWorkflowConfigResponse = UpsertDeploymentWorkflowConfigResponses[keyof UpsertDeploymentWorkflowConfigResponses];
 
 export type GetGitRepoSettingsData = {
   body?: never;
@@ -661,7 +726,7 @@ export type GetEnvironmentByIdResponses = {
 export type GetEnvironmentByIdResponse = GetEnvironmentByIdResponses[keyof GetEnvironmentByIdResponses];
 
 export type UpdateEnvironmentData = {
-  body: EnvironmentDto;
+  body: EnvironmentDtoWritable;
   path: {
     id: number;
   };
@@ -739,6 +804,38 @@ export type ExtendEnvironmentLockResponses = {
 };
 
 export type ExtendEnvironmentLockResponse = ExtendEnvironmentLockResponses[keyof ExtendEnvironmentLockResponses];
+
+export type AssignEnvironmentsData = {
+  body: AssignEnvironmentsRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agents/{id}/environments';
+};
+
+export type AssignEnvironmentsResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
+
+export type SetEnabledData = {
+  body: SetEnabledRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agents/{id}/enabled';
+};
+
+export type SetEnabledResponses = {
+  /**
+   * OK
+   */
+  200: unknown;
+};
 
 export type ReRunWorkflowData = {
   body?: never;
@@ -1057,6 +1154,106 @@ export type SetBranchPinnedByRepositoryIdAndNameAndUserIdResponses = {
   200: unknown;
 };
 
+export type ListData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/agents';
+};
+
+export type ListResponses = {
+  /**
+   * OK
+   */
+  200: Array<AgentDto>;
+};
+
+export type ListResponse = ListResponses[keyof ListResponses];
+
+export type CreateData = {
+  body: CreateAgentRequest;
+  path?: never;
+  query?: never;
+  url: '/api/agents';
+};
+
+export type CreateResponses = {
+  /**
+   * OK
+   */
+  200: CreateAgentResponse;
+};
+
+export type CreateResponse = CreateResponses[keyof CreateResponses];
+
+export type RegisterData = {
+  body: RegisterRequest;
+  path?: never;
+  query?: never;
+  url: '/api/agent/register';
+};
+
+export type RegisterResponses = {
+  /**
+   * OK
+   */
+  200: RegisterResult;
+};
+
+export type RegisterResponse = RegisterResponses[keyof RegisterResponses];
+
+export type PollData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/agent/poll';
+};
+
+export type PollResponses = {
+  /**
+   * OK
+   */
+  200: JobDto;
+};
+
+export type PollResponse = PollResponses[keyof PollResponses];
+
+export type StatusData = {
+  body: JobStatusRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agent/jobs/{id}/status';
+};
+
+export type StatusResponses = {
+  /**
+   * OK
+   */
+  200: CancelFlagResponse;
+};
+
+export type StatusResponse = StatusResponses[keyof StatusResponses];
+
+export type LogData = {
+  body: JobLogRequest;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/agent/jobs/{id}/log';
+};
+
+export type LogResponses = {
+  /**
+   * OK
+   */
+  200: CancelFlagResponse;
+};
+
+export type LogResponse = LogResponses[keyof LogResponses];
+
 export type HealthCheckData = {
   body?: never;
   path?: never;
@@ -1236,6 +1433,22 @@ export type GetUserPermissionsResponses = {
 };
 
 export type GetUserPermissionsResponse = GetUserPermissionsResponses[keyof GetUserPermissionsResponses];
+
+export type GetTumIdentityStatusData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/user-permissions/tum';
+};
+
+export type GetTumIdentityStatusResponses = {
+  /**
+   * OK
+   */
+  200: TumIdentityStatusDto;
+};
+
+export type GetTumIdentityStatusResponse = GetTumIdentityStatusResponses[keyof GetTumIdentityStatusResponses];
 
 export type GetGroupsWithWorkflowsData = {
   body?: never;
@@ -1462,27 +1675,6 @@ export type GetEnvironmentReviewersResponses = {
 
 export type GetEnvironmentReviewersResponse = GetEnvironmentReviewersResponses[keyof GetEnvironmentReviewersResponses];
 
-export type GetDeploymentReadinessData = {
-  body?: never;
-  path: {
-    environmentId: number;
-  };
-  query: {
-    branch: string;
-    sha: string;
-  };
-  url: '/api/environments/{environmentId}/deployment-readiness';
-};
-
-export type GetDeploymentReadinessResponses = {
-  /**
-   * OK
-   */
-  200: EnvironmentDeploymentReadinessDto;
-};
-
-export type GetDeploymentReadinessResponse = GetDeploymentReadinessResponses[keyof GetDeploymentReadinessResponses];
-
 export type GetEnvironmentsByUserLockingData = {
   body?: never;
   path?: never;
@@ -1657,6 +1849,24 @@ export type MyPendingApprovalsResponses = {
 };
 
 export type MyPendingApprovalsResponse = MyPendingApprovalsResponses[keyof MyPendingApprovalsResponses];
+
+export type GetAgentDeploymentLogData = {
+  body?: never;
+  path: {
+    id: number;
+  };
+  query?: never;
+  url: '/api/deployments/helios/{id}/log';
+};
+
+export type GetAgentDeploymentLogResponses = {
+  /**
+   * OK
+   */
+  200: DeploymentLogResponse;
+};
+
+export type GetAgentDeploymentLogResponse = GetAgentDeploymentLogResponses[keyof GetAgentDeploymentLogResponses];
 
 export type GetDeploymentsByEnvironmentIdData = {
   body?: never;

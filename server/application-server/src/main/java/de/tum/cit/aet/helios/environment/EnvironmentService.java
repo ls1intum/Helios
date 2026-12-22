@@ -2,6 +2,8 @@ package de.tum.cit.aet.helios.environment;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
+import de.tum.cit.aet.helios.agent.AgentService;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
@@ -16,7 +18,9 @@ import de.tum.cit.aet.helios.filters.RepositoryContext;
 import de.tum.cit.aet.helios.github.GitHubService;
 import de.tum.cit.aet.helios.gitrepo.GitRepoRepository;
 import de.tum.cit.aet.helios.gitrepo.GitRepository;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettings;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsDto;
+import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsRepository;
 import de.tum.cit.aet.helios.gitreposettings.GitRepoSettingsService;
 import de.tum.cit.aet.helios.heliosdeployment.DeploymentDurationEstimate;
 import de.tum.cit.aet.helios.heliosdeployment.HeliosDeployment;
@@ -24,17 +28,12 @@ import de.tum.cit.aet.helios.heliosdeployment.HeliosDeploymentRepository;
 import de.tum.cit.aet.helios.nats.NatsNotificationPublisherService;
 import de.tum.cit.aet.helios.notification.email.LockReleasedPayload;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.Workflow;
-import de.tum.cit.aet.helios.workflow.WorkflowRepository;
-import de.tum.cit.aet.helios.workflow.WorkflowRun;
-import de.tum.cit.aet.helios.workflow.WorkflowRunRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -45,7 +44,6 @@ import org.jetbrains.annotations.NotNull;
 import org.kohsuke.github.GHRepository;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.dao.OptimisticLockingFailureException;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -54,7 +52,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class EnvironmentService {
 
-  private static final long ACTIVE_DEPLOYMENT_UNLOCK_TIMEOUT_MINUTES = 20;
   private static final String ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE =
       "Cancel the ongoing deployment before unlocking this environment.";
 
@@ -64,17 +61,71 @@ public class EnvironmentService {
   private final HeliosDeploymentRepository heliosDeploymentRepository;
   private final DeploymentRepository deploymentRepository;
   @Lazy private final GitRepoSettingsService gitRepoSettingsService;
-  private final WorkflowRepository workflowRepository;
-  private final WorkflowRunRepository workflowRunRepository;
+  private final GitRepoSettingsRepository gitRepoSettingsRepository;
   private final ProtectionRuleRepository protectionRuleRepository;
   private final ObjectMapper objectMapper;
   private final GitHubEnvironmentSyncService environmentSyncService;
   private final GitRepoRepository gitRepoRepository;
   private final GitHubService gitHubService;
   private final NatsNotificationPublisherService notificationPublisherService;
+  private final AgentRepository agentRepository;
+  private final AgentService agentService;
 
   public Optional<EnvironmentDto> getEnvironmentById(Long id) {
-    return findScopedById(id).map(EnvironmentDto::fromEnvironment);
+    return findScopedById(id)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    agentOnline(environment),
+                    projectDefaultPlaybook(environment)));
+  }
+
+  /**
+   * The playbook a Helios Runner deployment of this environment runs: the environment's override
+   * if set, else the project default, else none.
+   */
+  public Optional<PlaybookLocation> effectivePlaybook(Environment environment) {
+    return environment.getPlaybookOverride().or(() -> projectDefaultPlaybook(environment));
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Environment environment) {
+    return environment.getRepository() == null
+        ? Optional.empty()
+        : projectDefaultPlaybook(environment.getRepository().getRepositoryId());
+  }
+
+  private Optional<PlaybookLocation> projectDefaultPlaybook(Long repositoryId) {
+    return gitRepoSettingsRepository
+        .findByRepositoryRepositoryId(repositoryId)
+        .flatMap(GitRepoSettings::getPlaybookDefault);
+  }
+
+  /**
+   * Whether an enabled Helios Runner agent serving the environment is online; null when the
+   * project has no enabled Helios Runner at all.
+   */
+  private Boolean agentOnline(Environment environment) {
+    return agentOnline(
+        environment,
+        environment.getRepository() != null
+            && projectHasRunner(environment.getRepository().getRepositoryId()));
+  }
+
+  private Boolean agentOnline(Environment environment, boolean projectHasRunner) {
+    if (!projectHasRunner) {
+      return null;
+    }
+    return agentRepository.findByEnvironmentId(environment.getId()).stream()
+        .anyMatch(agent -> agent.isEnabled() && agentService.isOnline(agent.getLastSeenAt()));
+  }
+
+  /** Whether an enabled Helios Runner agent serves at least one environment of the project. */
+  private boolean projectHasRunner(Long repositoryId) {
+    return agentRepository.existsEnabledInRepository(repositoryId);
   }
 
   public Optional<Environment.Type> getEnvironmentTypeById(Long id) {
@@ -101,13 +152,16 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
+    boolean projectHasRunner = projectHasRunner(repositoryId);
     return environmentRepository.findByRepositoryRepositoryIdOrderByNameAsc(repositoryId).stream()
         .map(
             environment -> {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment, projectHasRunner), projectDefault);
             })
         .collect(Collectors.toList());
   }
@@ -117,6 +171,8 @@ public class EnvironmentService {
     if (repositoryId == null) {
       return List.of();
     }
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
+    boolean projectHasRunner = projectHasRunner(repositoryId);
     return environmentRepository
         .findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(repositoryId)
         .stream()
@@ -125,22 +181,33 @@ public class EnvironmentService {
               LatestDeploymentUnion latest = findLatestDeployment(environment);
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
-                  environment, latest, environment.getLatestStatus(), estimate);
+                  environment, latest, environment.getLatestStatus(), estimate,
+                  agentOnline(environment, projectHasRunner), projectDefault);
             })
         .collect(Collectors.toList());
   }
 
   public List<EnvironmentDto> getEnvironmentsByRepositoryId(Long repositoryId) {
+    Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
     return environmentRepository
         .findByRepositoryRepositoryIdOrderByCreatedAtDesc(repositoryId)
         .stream()
-        .map(EnvironmentDto::fromEnvironment)
+        .map(
+            environment ->
+                EnvironmentDto.fromEnvironment(
+                    environment,
+                    LatestDeploymentUnion.none(),
+                    Optional.empty(),
+                    null,
+                    null,
+                    projectDefault))
         .collect(Collectors.toList());
   }
 
   /**
-   * Computes median pre-deploy and deploy duration estimates from previous deployments for the
-   * given environment.
+   * Computes median pre-deploy and deploy duration estimates from previous Helios Runner
+   * deployments of the given environment (historical GitHub deployments include a build, so their
+   * durations would mislead).
    *
    * @param environment the environment whose duration estimates should be loaded
    * @return a duration estimate, or {@code null} when no usable historical data exists
@@ -518,7 +585,18 @@ public class EnvironmentService {
 
     environmentRepository.save(environment);
 
-    return EnvironmentDto.fromEnvironment(environment);
+    return toDto(environment);
+  }
+
+  /** The DTO of an environment without latest deployment or status, with its playbook. */
+  public EnvironmentDto toDto(Environment environment) {
+    return EnvironmentDto.fromEnvironment(
+        environment,
+        LatestDeploymentUnion.none(),
+        Optional.empty(),
+        null,
+        null,
+        projectDefaultPlaybook(environment));
   }
 
   /**
@@ -532,6 +610,7 @@ public class EnvironmentService {
    *     no environment is found with the specified ID
    * @throws EnvironmentException if the environment is locked and cannot be disabled
    */
+  @Transactional
   public Optional<EnvironmentDto> updateEnvironment(Long id, EnvironmentDto environmentDto)
       throws EnvironmentException {
     return environmentRepository
@@ -550,24 +629,6 @@ public class EnvironmentService {
                 environment.setLockReservationExpiresAt(null);
               }
               environment.setEnabled(environmentDto.enabled());
-
-              if (environmentDto.deploymentWorkflowBranch() != null
-                  && !environmentDto.deploymentWorkflowBranch().isEmpty()) {
-                try {
-                  var ghRepository =
-                      this.gitHubService.getRepository(
-                          environment.getRepository().getNameWithOwner());
-
-                  // This will throw an exception if the branch does not exist
-                  ghRepository.getBranch(environmentDto.deploymentWorkflowBranch());
-                } catch (Exception e) {
-                  throw new EnvironmentException(
-                      "The selected deployment workflow branch does not exist in the GitHub"
-                          + " repository. Please select a valid branch or leave it empty.");
-                }
-              }
-
-              environment.setDeploymentWorkflowBranch(environmentDto.deploymentWorkflowBranch());
 
               if (environmentDto.updatedAt() != null) {
                 environment.setUpdatedAt(environmentDto.updatedAt());
@@ -594,22 +655,7 @@ public class EnvironmentService {
               if (environmentDto.type() != null) {
                 environment.setType(environmentDto.type());
               }
-              if (environmentDto.deploymentWorkflow() != null) {
-                Long workflowId = environmentDto.deploymentWorkflow().id();
-                // The deployment workflow must belong to the same repository as the environment;
-                // an unscoped findById let a foreign-repository workflow be attached here (mirrors
-                // the cross-repository guard already applied to required pre-deployment workflows).
-                Workflow wf =
-                    workflowRepository
-                        .findByIdAndRepositoryRepositoryId(
-                            workflowId, environment.getRepository().getRepositoryId())
-                        .orElseThrow(
-                            () ->
-                                new EntityNotFoundException(
-                                    "Workflow not found with ID: " + workflowId));
-                environment.setDeploymentWorkflow(wf);
-              }
-              updateRequiredPreDeploymentWorkflows(environment, environmentDto);
+              updatePlaybookOverride(environment, environmentDto.playbookOverride());
               environment.setLockExpirationThreshold(environmentDto.lockExpirationThreshold());
               environment.setLockReservationThreshold(environmentDto.lockReservationThreshold());
               if (environment.isLocked() && environment.getLockedAt() != null) {
@@ -618,147 +664,28 @@ public class EnvironmentService {
               }
 
               environmentRepository.save(environment);
-              return EnvironmentDto.fromEnvironment(environment);
+              return toDto(environment);
             });
   }
 
-  private void updateRequiredPreDeploymentWorkflows(
-      Environment environment, EnvironmentDto environmentDto) {
-    if (environmentDto.requiredPreDeploymentWorkflows() == null) {
-      environment.setRequiredPreDeploymentWorkflows(new ArrayList<>());
+  /**
+   * Applies the playbook override of an update: null (or all fields null) leaves it unchanged, all
+   * fields empty clear it, otherwise all three are validated and replace it together (a mix of
+   * null and set fields is rejected).
+   */
+  private void updatePlaybookOverride(
+      Environment environment, EnvironmentDto.PlaybookLocationDto override) {
+    if (override == null
+        || (override.repository() == null
+            && override.branch() == null
+            && override.path() == null)) {
       return;
     }
-
-    List<Workflow> workflows = environmentDto.requiredPreDeploymentWorkflows().stream()
-        .map(workflowDto -> workflowRepository
-            .findById(workflowDto.id())
-            .orElseThrow(() -> new EntityNotFoundException(
-                "Workflow not found with ID: " + workflowDto.id())))
-        .toList();
-
-    boolean containsCrossRepositoryWorkflow = workflows.stream()
-        .anyMatch(workflow -> workflow.getRepository() == null
-            || environment.getRepository() == null
-            || !workflow.getRepository().getRepositoryId()
-            .equals(environment.getRepository().getRepositoryId()));
-
-    if (containsCrossRepositoryWorkflow) {
-      throw new EnvironmentException(
-          "Required pre-deployment workflows must belong to the same repository as the"
-              + " environment.");
-    }
-
-    Workflow deploymentWorkflow = environment.getDeploymentWorkflow();
-    if (deploymentWorkflow != null) {
-      Set<Long> requiredWorkflowIds =
-          workflows.stream().map(Workflow::getId).collect(Collectors.toSet());
-      if (requiredWorkflowIds.contains(deploymentWorkflow.getId())) {
-        throw new EnvironmentException(
-            "The deployment workflow cannot also be configured as a required pre-deployment"
-                + " workflow.");
-      }
-    }
-
-    environment.setRequiredPreDeploymentWorkflows(new ArrayList<>(workflows));
-  }
-
-  public EnvironmentDeploymentReadinessDto getDeploymentReadiness(
-      Long environmentId, String branch, String sha) {
-    Environment environment =
-        environmentRepository
-            .findByIdAndRepositoryRepositoryId(environmentId, RepositoryContext.getRepositoryId())
-            .orElseThrow(
-                () ->
-                    new EntityNotFoundException("Environment not found with ID: " + environmentId));
-
-    List<Workflow> requiredWorkflows = environment.getRequiredPreDeploymentWorkflows();
-    if (requiredWorkflows == null || requiredWorkflows.isEmpty()) {
-      return new EnvironmentDeploymentReadinessDto(
-          EnvironmentDeploymentReadinessDto.Status.UNCONFIGURED,
-          List.of());
-    }
-
-    List<EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto> workflowStatuses =
-        requiredWorkflows.stream()
-            .sorted((left, right) -> left.getName().compareToIgnoreCase(right.getName()))
-            .map(workflow -> buildRequiredWorkflowStatus(environment, workflow, branch, sha))
-            .toList();
-
-    boolean hasFailed =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status() == EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED);
-    boolean hasWaiting =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status() == EnvironmentDeploymentReadinessDto.WorkflowStatus.WAITING);
-    boolean hasMissingRun =
-        workflowStatuses.stream()
-            .anyMatch(
-                status ->
-                    status.status()
-                        == EnvironmentDeploymentReadinessDto.WorkflowStatus.MISSING_RUN);
-
-    EnvironmentDeploymentReadinessDto.Status status =
-        hasFailed
-            ? EnvironmentDeploymentReadinessDto.Status.FAILED
-            : hasWaiting
-                ? EnvironmentDeploymentReadinessDto.Status.WAITING
-                : hasMissingRun
-                    ? EnvironmentDeploymentReadinessDto.Status.MISSING_RUN
-                    : EnvironmentDeploymentReadinessDto.Status.READY;
-
-    return new EnvironmentDeploymentReadinessDto(status, workflowStatuses);
-  }
-
-  private EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto buildRequiredWorkflowStatus(
-      Environment environment, Workflow workflow, String branch, String sha) {
-    Optional<WorkflowRun> latestRun =
-        workflowRunRepository
-            .findLatestForDeploymentReadiness(
-                workflow.getId(),
-                environment.getRepository().getRepositoryId(),
-                branch,
-                sha,
-                PageRequest.of(0, 1))
-            .stream()
-            .findFirst();
-
-    if (latestRun.isEmpty()) {
-      return new EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto(
-          workflow.getId(),
-          workflow.getName(),
-          EnvironmentDeploymentReadinessDto.WorkflowStatus.MISSING_RUN,
-          null,
-          null,
-          null,
-          null);
-    }
-
-    WorkflowRun run = latestRun.get();
-    return new EnvironmentDeploymentReadinessDto.RequiredWorkflowStatusDto(
-        workflow.getId(),
-        workflow.getName(),
-        mapWorkflowRunToReadinessStatus(run),
-        run.getId(),
-        run.getHtmlUrl(),
-        run.getStatus(),
-        run.getConclusion().orElse(null));
-  }
-
-  private EnvironmentDeploymentReadinessDto.WorkflowStatus mapWorkflowRunToReadinessStatus(
-      WorkflowRun run) {
-    return switch (run.getStatus()) {
-      case COMPLETED -> run.getConclusion().orElse(WorkflowRun.Conclusion.UNKNOWN)
-              == WorkflowRun.Conclusion.SUCCESS
-          ? EnvironmentDeploymentReadinessDto.WorkflowStatus.READY
-          : EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED;
-      case REQUESTED, QUEUED, PENDING, WAITING, IN_PROGRESS, ACTION_REQUIRED ->
-          EnvironmentDeploymentReadinessDto.WorkflowStatus.WAITING;
-      default -> EnvironmentDeploymentReadinessDto.WorkflowStatus.FAILED;
-    };
+    Optional<PlaybookLocation> playbook =
+        PlaybookLocation.ofUpdate(override.repository(), override.branch(), override.path());
+    environment.setPlaybookRepository(playbook.map(PlaybookLocation::repository).orElse(null));
+    environment.setPlaybookBranch(playbook.map(PlaybookLocation::branch).orElse(null));
+    environment.setPlaybookPath(playbook.map(PlaybookLocation::path).orElse(null));
   }
 
   // Called by GitRepoSettingsService when lock expiration threshold is updated
@@ -799,32 +726,18 @@ public class EnvironmentService {
         .collect(Collectors.toList());
   }
 
+  // Only the agent's report or the agent silence timeout end a Helios Runner job, so an active
+  // deployment always blocks. GitHub deployments still active at the 2.0.0 upgrade were marked
+  // UNKNOWN by the migration and no longer block.
   private void validateNoBlockingActiveDeployment(Environment environment) {
-    Optional<HeliosDeployment> latestDeployment =
-        heliosDeploymentRepository.findTopByEnvironmentOrderByCreatedAtDesc(environment);
-
-    if (latestDeployment.isEmpty()) {
-      return;
-    }
-
-    HeliosDeployment deployment = latestDeployment.get();
-
-    if (!isActiveDeploymentStatus(deployment.getStatus())) {
-      return;
-    }
-
-    OffsetDateTime statusUpdatedAt = deployment.getStatusUpdatedAt();
-    boolean deploymentIsStale =
-        statusUpdatedAt != null
-            && !statusUpdatedAt
-                .plusMinutes(ACTIVE_DEPLOYMENT_UNLOCK_TIMEOUT_MINUTES)
-                .isAfter(OffsetDateTime.now());
-    if (!deploymentIsStale) {
+    boolean blocked =
+        heliosDeploymentRepository
+            .findTopByEnvironmentOrderByCreatedAtDesc(environment)
+            .map(deployment -> isActiveDeploymentStatus(deployment.getStatus()))
+            .orElse(false);
+    if (blocked) {
       throw new DeploymentException(ACTIVE_DEPLOYMENT_UNLOCK_ERROR_MESSAGE);
     }
-
-    deployment.setStatus(HeliosDeployment.Status.UNKNOWN);
-    heliosDeploymentRepository.save(deployment);
   }
 
   private boolean isActiveDeploymentStatus(HeliosDeployment.Status status) {
@@ -889,9 +802,8 @@ public class EnvironmentService {
    * constructing the public-facing DTO; returns the GitHub logins / team slugs directly along with
    * whether the rule even exists and whether self-review is prevented.
    *
-   * <p>An {@link Optional#empty()} result means "no {@code REQUIRED_REVIEWERS} rule here" —
-   * the deployment is not gated on reviewers (it may still be gated on wait-timer or branch
-   * policy, which GitHub handles itself).
+   * <p>An {@link Optional#empty()} result means "no {@code REQUIRED_REVIEWERS} rule here" — the
+   * deployment is not gated on reviewers.
    */
   public Optional<ReviewerResolution> resolveReviewers(Long environmentId) {
     return protectionRuleRepository
@@ -920,45 +832,25 @@ public class EnvironmentService {
               } catch (JsonProcessingException e) {
                 log.error(
                     "Failed to parse reviewers for environment {}: {}. Treating the rule as "
-                        + "unresolved (deployment left for manual review) rather than deferring to "
-                        + "zero reviewers, which would have stamped DEFERRED and notified nobody.",
+                        + "unresolved rather than as a rule with zero reviewers.",
                     environmentId,
                     e.getMessage());
                 return null; // -> Optional.empty(): the caller treats this as "no actionable rule".
               }
               // A null prevent_self_review from GitHub collapses to false (self-review allowed),
-              // matching GitHub's own default; auto-approval still only fires for an explicitly
-              // configured User-type reviewer, so this is the safe default.
+              // matching GitHub's own default.
               return new ReviewerResolution(
                   Boolean.TRUE.equals(rule.getPreventSelfReview()), userLogins, teamSlugs);
             });
   }
 
   /**
-   * Convenience predicate: is the user one of the User-type required reviewers for this env?
-   * Returns {@code false} if there's no rule, or only Team-type reviewers (which Helios doesn't yet
-   * expand to members).
-   */
-  public boolean isUserRequiredReviewer(Long environmentId, String userLogin) {
-    if (userLogin == null) {
-      return false;
-    }
-    return resolveReviewers(environmentId)
-        .map(r -> r.userLogins().contains(userLogin))
-        .orElse(false);
-  }
-
-  /**
    * Lean reviewer info for the approval flow. {@code userLogins} are GitHub User-type required
-   * reviewers; {@code teamSlugs} are Team-type reviewers (left unexpanded for now — Helios falls
-   * back to today's "impersonate creator" behaviour when teams are present).
+   * reviewers; {@code teamSlugs} are Team-type reviewers (left unexpanded for now, so a rule with
+   * only Team-type reviewers cannot be used for a deployment).
    */
   public record ReviewerResolution(
-      boolean preventSelfReview, Set<String> userLogins, Set<String> teamSlugs) {
-    public boolean hasTeamReviewers() {
-      return !teamSlugs.isEmpty();
-    }
-  }
+      boolean preventSelfReview, Set<String> userLogins, Set<String> teamSlugs) {}
 
   /**
    * Synchronizes the environments of the current repository with the GitHub repository.

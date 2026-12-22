@@ -1,0 +1,58 @@
+@startuml 03-deployment
+!include style.iuml
+title Deployment diagram: network zones (target state)
+
+node "LRZ VPN (eduVPN)" as Lrz <<network zone>> {
+  node "Developer workstation" as Ws <<device>> {
+    artifact "Web browser" as Browser
+  }
+}
+
+node "AET VPN" as Aet <<network zone>> {
+  node "Helios VM" as HeliosHost <<execution environment>> {
+    artifact "Reverse proxy" as Proxy
+    artifact "Helios Client" as ArtClient
+    artifact "Helios Server" as ArtServer
+    artifact "Keycloak" as ArtKc
+    artifact "Webhook endpoint\n(POST /github)" as ArtNats
+    database "PostgreSQL" as Db
+  }
+  node "Agent host (test / staging)" as AgentTest <<device>> {
+    artifact "helios-agent" as A1
+    artifact "Ansible + SSH key" as An1
+  }
+  node "Agent host (production)" as AgentProd <<device>> {
+    artifact "helios-agent" as A2
+    artifact "Ansible + SSH key" as An2
+  }
+  node "AET Vault" as Vault <<device>>
+  node "Test / staging VMs" as VmTest <<device>>
+  node "Production VMs" as VmProd <<device>>
+}
+
+cloud "GitHub\n(application repos,\ndeployment repository)" as Gh
+cloud "TUM IdP" as Tum
+
+Browser --> Proxy : HTTPS
+Proxy --> ArtClient
+Proxy --> ArtServer
+ArtServer --> Db
+ArtKc --> Tum : OIDC
+A1 --> Proxy : HTTPS poll
+A2 --> Proxy : HTTPS poll
+A1 --> Vault : token, secrets (HTTPS)
+A2 --> Vault : token, secrets (HTTPS)
+An1 --> VmTest : SSH
+An2 --> VmProd : SSH
+ArtServer ..> Gh : GitHub API
+Gh ..> ArtNats : webhooks
+AgentTest ..> Gh : git, artifacts (outbound)
+AgentProd ..> Gh : git, artifacts (outbound)
+
+note bottom of Gh
+  Target state: Helios is reachable only from the LRZ VPN and the AET VPN.
+  Only the GitHub webhook endpoint (POST /github) stays public.
+  Today the Helios VM is additionally reachable from the internet
+  through the reverse proxy; removing that is a separate change.
+end note
+@enduml

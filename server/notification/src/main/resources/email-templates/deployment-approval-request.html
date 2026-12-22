@@ -15,8 +15,7 @@
       "deploymentId": "188",
       "creatorLogin": "bob",
       "branchName": "feat/foo",
-      "sha": "abc1234567890abcdef",
-      "workflowRunHtmlUrl": "https://github.com/ls1intum/Helios/actions/runs/12345"
+      "sha": "abc1234567890abcdef"
     }
     -->
     <style>
@@ -102,13 +101,9 @@
             <p><strong>Triggered by:</strong> @${creatorLogin}</p>
             <p><strong>Branch:</strong> <code>${branchName}</code></p>
             <p><strong>Commit:</strong> <code>${sha}</code></p>
-            <p><strong>Workflow run:</strong>
-                <a class="secondary-link" href="${workflowRunHtmlUrl}" target="_blank" rel="noopener">View on GitHub</a>
-            </p>
         </div>
 
-        <p>Open Helios to approve or decline directly — no extra step in GitHub needed. You will
-            need to sign in if you aren't already.</p>
+        <p>Open Helios to approve or decline. You will need to sign in if you aren't already.</p>
 
         <div class="buttons-container">
             <a href="${heliosBaseUrl}/pending-approvals?focus=${deploymentId}" class="button">

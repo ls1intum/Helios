@@ -1,0 +1,41 @@
+' Shared look for all diagrams: plain, high contrast, readable when printed.
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 13
+skinparam roundCorner 8
+skinparam ArrowColor #333333
+skinparam ArrowFontSize 12
+skinparam NoteBackgroundColor #FFF8DC
+skinparam NoteBorderColor #B8A04A
+skinparam ActorBorderColor #333333
+skinparam ActorBackgroundColor white
+skinparam usecase {
+  BackgroundColor #EEF3FA
+  BorderColor #3B5B8C
+}
+skinparam component {
+  BackgroundColor #EEF3FA
+  BorderColor #3B5B8C
+}
+skinparam node {
+  BackgroundColor #F7F7F7
+  BorderColor #555555
+}
+skinparam class {
+  BackgroundColor #EEF3FA
+  BorderColor #3B5B8C
+}
+skinparam state {
+  BackgroundColor #EEF3FA
+  BorderColor #3B5B8C
+}
+skinparam sequence {
+  LifeLineBorderColor #555555
+  ParticipantBackgroundColor #EEF3FA
+  ParticipantBorderColor #3B5B8C
+}
+skinparam activity {
+  BackgroundColor #EEF3FA
+  BorderColor #3B5B8C
+}

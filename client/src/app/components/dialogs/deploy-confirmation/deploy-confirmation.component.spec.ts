@@ -3,11 +3,13 @@ import { importProvidersFrom, signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { DeployConfirmationComponent } from './deploy-confirmation.component';
 import { TestModule } from '@app/test.module';
-import { EnvironmentDeploymentReadinessDto, EnvironmentDto, EnvironmentReviewersDto } from '@app/core/modules/openapi';
+import { EnvironmentDto, EnvironmentReviewersDto } from '@app/core/modules/openapi';
+import { PermissionService } from '@app/core/services/permission.service';
 
 describe('DeployConfirmationComponent', () => {
   let component: DeployConfirmationComponent;
   let fixture: ComponentFixture<DeployConfirmationComponent>;
+  let maintainer: boolean;
 
   const environment: EnvironmentDto = {
     id: 1,
@@ -21,12 +23,15 @@ describe('DeployConfirmationComponent', () => {
       htmlUrl: 'https://github.com/ls1intum/Helios',
       updatedAt: '2026-03-09T10:00:00Z',
     },
+    effectivePlaybook: { repository: 'ls1intum/artemis-ansible', branch: 'main', path: 'deploy.yml' },
   };
+  const withoutPlaybook = (type: EnvironmentDto['type']): EnvironmentDto => Object.assign({}, environment, { type, effectivePlaybook: undefined });
 
   beforeEach(async () => {
+    maintainer = true;
     await TestBed.configureTestingModule({
       imports: [DeployConfirmationComponent],
-      providers: [importProvidersFrom(TestModule)],
+      providers: [importProvidersFrom(TestModule), { provide: PermissionService, useValue: { isAtLeastMaintainer: () => maintainer } }],
     }).compileComponents();
 
     fixture = TestBed.createComponent(DeployConfirmationComponent);
@@ -39,11 +44,6 @@ describe('DeployConfirmationComponent', () => {
       data: signal<EnvironmentReviewersDto>({ reviewers: [] }),
       isPending: signal(false),
     } as unknown as typeof component.query;
-    component.readinessQuery = {
-      ...component.readinessQuery,
-      data: signal<EnvironmentDeploymentReadinessDto | undefined>(undefined),
-      isPending: signal(false),
-    } as unknown as typeof component.readinessQuery;
   });
 
   function getAlertMessage(): string {
@@ -101,98 +101,71 @@ describe('DeployConfirmationComponent', () => {
     expect(deployButton.disabled).toBe(false);
   });
 
-  it('shows an exact workflow warning when a required workflow is still running for the selected branch and commit', async () => {
-    fixture.componentRef.setInput('sourceRef', { ref: 'main', type: 'branch' });
-    fixture.componentRef.setInput('commitSha', 'abcdef1234567890');
-    component.readinessQuery = {
-      ...component.readinessQuery,
-      data: signal<EnvironmentDeploymentReadinessDto>({
-        status: 'WAITING',
-        workflows: [
-          {
-            workflowId: 2,
-            workflowName: 'Build',
-            status: 'WAITING',
-            runHtmlUrl: 'https://example.com/runs/2',
-            runStatus: 'IN_PROGRESS',
-          },
-        ],
-      }),
-      isPending: signal(false),
-    } as unknown as typeof component.readinessQuery;
+  describe('Helios Runner', () => {
+    it('should explain that the Helios Runner deploys', async () => {
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    fixture.detectChanges();
-    await fixture.whenStable();
+      const note = fixture.nativeElement.querySelector('[data-testid="agent-deployment-note"]');
+      expect(note).toBeTruthy();
+      expect(note.textContent).toContain('Helios Runner');
+      expect(note.textContent).not.toContain('GitHub');
+    });
 
-    const warning = fixture.nativeElement.querySelector('[data-testid="deployment-readiness-warning"]');
+    it('should describe approval inside Helios when reviewers are required', async () => {
+      component.query = {
+        ...component.query,
+        data: signal<EnvironmentReviewersDto>({ reviewers: [{ id: 1, login: 'alice', name: 'Alice', type: 'User' }] } as EnvironmentReviewersDto),
+        isPending: signal(false),
+      } as unknown as typeof component.query;
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    expect(warning).toBeTruthy();
-    expect(warning.textContent).toContain('Required pre-deployment workflows are not ready.');
-    expect(warning.textContent).toContain('Deployment may wait for the build to finish.');
-    expect(warning.textContent).toContain('In most cases, it is enough if the actions in the PR have finished.');
-    expect(warning.textContent).toContain('Some are still running on branch main at commit abcdef1.');
-    expect(warning.textContent).toContain('Build');
-    expect(warning.textContent).toContain('still in progress');
-  });
+      const text = fixture.nativeElement.textContent;
+      expect(text).toContain('approve this deployment in Helios');
+      expect(text).not.toContain('pipeline pauses');
+      expect(text).not.toContain('attempt to auto-approve');
+    });
 
-  it('shows the branch and commit once when matching runs are missing', async () => {
-    fixture.componentRef.setInput('sourceRef', { ref: 'main', type: 'branch' });
-    fixture.componentRef.setInput('commitSha', 'abcdef1234567890');
-    component.readinessQuery = {
-      ...component.readinessQuery,
-      data: signal<EnvironmentDeploymentReadinessDto>({
-        status: 'MISSING_RUN',
-        workflows: [
-          {
-            workflowId: 2,
-            workflowName: 'Build',
-            status: 'MISSING_RUN',
-          },
-          {
-            workflowId: 3,
-            workflowName: 'Test',
-            status: 'MISSING_RUN',
-          },
-        ],
-      }),
-      isPending: signal(false),
-    } as unknown as typeof component.readinessQuery;
+    it('should not show a pre-deployment workflow warning', async () => {
+      fixture.componentRef.setInput('sourceRef', { ref: 'main', type: 'branch' });
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    fixture.detectChanges();
-    await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('[data-testid="deployment-readiness-warning"]')).toBeNull();
+      expect(fixture.nativeElement.textContent).not.toContain('pre-deployment workflows');
+    });
 
-    const warning = fixture.nativeElement.querySelector('[data-testid="deployment-readiness-warning"]');
+    it('should disable Deploy and link to the playbook guide when no playbook location is in effect', async () => {
+      fixture.componentRef.setInput('environment', withoutPlaybook('TEST'));
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    expect(warning).toBeTruthy();
-    expect(warning.textContent).toContain('No matching runs were found on branch main at commit abcdef1 for these workflows:');
-    expect(warning.textContent).toContain('Build');
-    expect(warning.textContent).toContain('Test');
-    expect(warning.textContent).not.toContain('No matching run found.');
-  });
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.textContent).toContain('No Ansible playbook configured');
+      expect(hint?.querySelector('a')?.getAttribute('href')).toBe('/repo/1/environment/runner-setup/playbook');
+      expect(component.deployDisabled()).toBe(true);
+    });
 
-  it('falls back to the workflow id when a missing workflow has no name', async () => {
-    fixture.componentRef.setInput('sourceRef', { ref: 'main', type: 'branch' });
-    fixture.componentRef.setInput('commitSha', 'abcdef1234567890');
-    component.readinessQuery = {
-      ...component.readinessQuery,
-      data: signal<EnvironmentDeploymentReadinessDto>({
-        status: 'MISSING_RUN',
-        workflows: [
-          {
-            workflowId: 7,
-            status: 'MISSING_RUN',
-          },
-        ],
-      }),
-      isPending: signal(false),
-    } as unknown as typeof component.readinessQuery;
+    it('asks non-maintainers to contact a maintainer instead of linking the maintainer-only guide', async () => {
+      maintainer = false;
+      fixture.componentRef.setInput('environment', withoutPlaybook('TEST'));
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    fixture.detectChanges();
-    await fixture.whenStable();
+      const hint = fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]');
+      expect(hint?.querySelector('a')).toBeNull();
+      expect(hint?.textContent).toContain('Ask a maintainer to set the playbook in Setup Helios Runner.');
+      expect(component.deployDisabled()).toBe(true);
+    });
 
-    const warning = fixture.nativeElement.querySelector('[data-testid="deployment-readiness-warning"]');
+    it('should allow deploying an environment with a playbook location', async () => {
+      fixture.componentRef.setInput('environment', Object.assign({}, environment, { type: 'TEST' }));
+      fixture.detectChanges();
+      await fixture.whenStable();
 
-    expect(warning).toBeTruthy();
-    expect(warning.textContent).toContain('Workflow #7');
+      expect(fixture.nativeElement.querySelector('[data-testid="playbook-missing-hint"]')).toBeNull();
+      expect(component.deployDisabled()).toBe(false);
+    });
   });
 });

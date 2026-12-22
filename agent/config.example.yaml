@@ -1,0 +1,40 @@
+# Example configuration for helios-agent: the Helios Runner of one project (here artemis), run by
+# packaging/helios-agent@.service as helios-agent@<project>. Copy it to
+# /etc/helios-agent/<project>/config.yaml and adapt it; the paths below follow the per-project layout
+# (/var/lib/helios-agent-<project>/..., /etc/helios-agent/<project>/...). Every project has its own
+# file, user and keys. For a single runner with packaging/helios-agent.service, use
+# /etc/helios-agent/config.yaml and /var/lib/helios-agent/... instead.
+# See docs/admin/agents.rst for the meaning of every key. Unknown or misspelled keys are
+# rejected at start-up.
+
+helios_url: https://helios.example.internal   # reachable from the AET VPN
+token_file: /var/lib/helios-agent-artemis/token  # /var/lib/helios-agent-<project>/token, written at registration, mode 0600
+poll_interval: 5s
+# Clones live here, one per repository. Set it for a per-project runner: the default
+# /var/lib/helios-agent/repositories belongs to the single runner of helios-agent.service.
+repositories_dir: /var/lib/helios-agent-artemis/repositories
+
+# vault: optional. Without this section no Vault login happens and jobs run without VAULT_ADDR and
+# VAULT_TOKEN (the pilot runs this way). If present, every job gets a token.
+vault:
+  # All three keys are required. The files are read before every job (AppRole login).
+  address: https://vault.aet.cit.tum.de
+  role_id_file: /etc/helios-agent/artemis/vault-role-id        # mode 0640, root:helios-agent-artemis
+  secret_id_file: /etc/helios-agent/artemis/vault-secret-id    # mode 0640, root:helios-agent-artemis
+
+# The allow-list: the environments of this project. The playbook (repository, branch and path) is
+# set in Helios and sent with every job; the agent runs it only if its repository is the one
+# configured here for the environment.
+environments:
+  artemis-test1.artemis.cit.tum.de:            # Docker Compose based; must equal the Helios environment name
+    repository: ls1intum/artemis-ansible       # the only repository allowed for this environment
+    # Only for private repositories; the file must exist and be readable by the agent:
+    # github_token_file: /etc/helios-agent/artemis/github-token  # read access; mode 0640, root:helios-agent-artemis
+    inventory: hosts                           # relative to the repository
+    inventory_group: artemistest1              # passed to --limit
+    timeout: 20m
+  staging1.artemis.cit.tum.de:                 # VM based (WAR on several nodes)
+    repository: ls1intum/artemis-ansible
+    inventory: hosts
+    inventory_group: artemis_staging1_nodes
+    timeout: 30m

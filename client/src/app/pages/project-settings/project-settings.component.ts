@@ -10,12 +10,10 @@ import { PanelModule } from 'primeng/panel';
 import { TableModule } from 'primeng/table';
 import { LockingThresholdsComponent } from '@app/components/locking-thresholds/locking-thresholds.component';
 import { PageHeadingComponent } from '@app/components/page-heading/page-heading.component';
-import { DeploymentWorkflowConfigDto, RotateSecretResponses, WorkflowDto, WorkflowGroupDto, WorkflowMembershipDto } from '@app/core/modules/openapi';
+import { RotateSecretResponses, WorkflowDto, WorkflowGroupDto, WorkflowMembershipDto } from '@app/core/modules/openapi';
 import {
   createWorkflowGroupMutation,
   deleteWorkflowGroupMutation,
-  getDeploymentWorkflowConfigOptions,
-  getDeploymentWorkflowConfigQueryKey,
   getGroupsWithWorkflowsOptions,
   getGroupsWithWorkflowsQueryKey,
   getWorkflowsByRepositoryIdOptions,
@@ -23,7 +21,6 @@ import {
   updateWorkflowGroupsMutation,
   syncWorkflowsByRepositoryIdMutation,
   rotateSecretMutation,
-  upsertDeploymentWorkflowConfigMutation,
 } from '@app/core/modules/openapi/@tanstack/angular-query-experimental.gen';
 import { MessageService } from 'primeng/api';
 import { SelectModule } from 'primeng/select';
@@ -229,57 +226,6 @@ export class ProjectSettingsComponent {
       this.messageService.add({ severity: 'success', summary: 'Success', detail: 'Workflows synced successfully' });
     },
   }));
-
-  // Deployment workflow config: per-workflow job name configuration
-  deploymentConfigWorkflowId = signal<number | null>(null);
-  deploymentConfigForm = signal<DeploymentWorkflowConfigDto>({ deployJobName: '' });
-  deploymentConfigDialogVisible = false;
-
-  deploymentWorkflowConfigQuery = injectQuery(() => ({
-    ...getDeploymentWorkflowConfigOptions({
-      path: { repositoryId: this.repositoryId(), workflowId: this.deploymentConfigWorkflowId()! },
-    }),
-    enabled: () => !!this.deploymentConfigWorkflowId(),
-  }));
-
-  private deploymentConfigDataEffect = effect(() => {
-    const data = this.deploymentWorkflowConfigQuery.data();
-    this.deploymentConfigForm.set({
-      deployJobName: data?.deployJobName ?? '',
-    });
-  });
-
-  upsertDeploymentWorkflowConfigMutation = injectMutation(() => ({
-    ...upsertDeploymentWorkflowConfigMutation(),
-    onSuccess: () => {
-      this.queryClient.invalidateQueries({
-        queryKey: getDeploymentWorkflowConfigQueryKey({
-          path: { repositoryId: this.repositoryId(), workflowId: this.deploymentConfigWorkflowId()! },
-        }),
-      });
-      this.deploymentConfigDialogVisible = false;
-      this.messageService.add({ severity: 'success', summary: 'Success', detail: 'Deployment workflow config saved' });
-    },
-  }));
-
-  openDeploymentConfig(workflow: WorkflowDto) {
-    this.deploymentConfigForm.set({ deployJobName: '' });
-    this.deploymentConfigWorkflowId.set(workflow.id);
-    this.deploymentConfigDialogVisible = true;
-  }
-
-  setDeploymentConfigField(field: keyof DeploymentWorkflowConfigDto, value: string) {
-    this.deploymentConfigForm.update(form => ({ ...form, [field]: value }));
-  }
-
-  saveDeploymentConfig() {
-    const workflowId = this.deploymentConfigWorkflowId();
-    if (!workflowId) return;
-    this.upsertDeploymentWorkflowConfigMutation.mutate({
-      path: { repositoryId: this.repositoryId(), workflowId },
-      body: { ...this.deploymentConfigForm(), workflowId },
-    });
-  }
 
   // Distinguish the actual server groups for the dropdown
   get groupDropdownOptions() {

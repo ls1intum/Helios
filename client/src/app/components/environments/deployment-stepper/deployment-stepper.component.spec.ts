@@ -49,6 +49,7 @@ describe('DeploymentStepperComponent', () => {
     state: 'IN_PROGRESS',
     createdAt: '2026-04-23T10:00:00Z',
     type: 'HELIOS',
+    agentDeployment: true,
     timer: deploymentTimer,
   });
 
@@ -64,7 +65,7 @@ describe('DeploymentStepperComponent', () => {
     expect(text).toContain('DEPLOYMENT');
   });
 
-  it('renders the backend-provided queued message flag', async () => {
+  it('should explain a queued deployment with the Helios Runner when the server flags it', async () => {
     fixture.componentRef.setInput(
       'deployment',
       deployment(
@@ -80,7 +81,8 @@ describe('DeploymentStepperComponent', () => {
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('Deployment Queued');
     expect(text).toContain('Deployment is queued right now.');
-    expect(text).toContain('Pre-deployment timer might be inaccurate depending on GitHub runner availability.');
+    expect(text).toContain('Helios Runner');
+    expect(text).not.toContain('GitHub');
   });
 
   it('uses backend step statuses for severity and progress', async () => {
@@ -113,11 +115,12 @@ describe('DeploymentStepperComponent', () => {
     expect(fixture.componentInstance.getProgress(currentTimer.steps[0])).toBe(100);
   });
 
-  it('falls back when the timer payload is missing during rollout', async () => {
+  it('should fall back to the Helios Runner queued hint when the timer payload is missing', async () => {
     fixture.componentRef.setInput('deployment', {
       id: 1,
       state: 'QUEUED',
       type: 'HELIOS',
+      agentDeployment: true,
     } satisfies EnvironmentDeployment);
     fixture.detectChanges();
     await fixture.whenStable();
@@ -125,6 +128,6 @@ describe('DeploymentStepperComponent', () => {
     const text = fixture.nativeElement.textContent;
     expect(text).toContain('Deployment Queued');
     expect(text).toContain('Deployment is queued right now.');
-    expect(text).toContain('Pre-deployment timer might be inaccurate depending on GitHub runner availability.');
+    expect(text).toContain('Helios Runner');
   });
 });
