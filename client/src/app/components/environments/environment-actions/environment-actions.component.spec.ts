@@ -1,3 +1,4 @@
+import { DatePipe } from '@angular/common';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
@@ -186,30 +187,16 @@ describe('EnvironmentActionsComponent', () => {
     });
   });
 
-  it('does not block unlock for active pure GitHub deployments without a status update timestamp', () => {
-    const activeGitHubDeployment = deployment('IN_PROGRESS', {
-      type: 'GITHUB',
-      agentDeployment: false,
-    });
-    delete activeGitHubDeployment.statusUpdatedAt;
-    setEnvironment(activeGitHubDeployment);
+  it.each([
+    ['ingested from GitHub', { type: 'GITHUB', agentDeployment: false }],
+    ['dispatched to a GitHub workflow', { type: 'HELIOS', agentDeployment: false }],
+  ] as const)('should not treat a historical deployment %s that is still in progress as running', (_, historical) => {
+    setEnvironment(deployment('IN_PROGRESS', historical), { effectivePlaybook: playbook });
 
-    expect(component.isDeploymentInProgress()).toBe(true);
+    expect(component.isDeploymentInProgress()).toBe(false);
+    expect(component.canDeploy()).toBe(true);
     expect(component.canUnlock()).toBe(true);
     expect(component.getUnlockToolTip()).toBe('Unlock Environment');
-  });
-
-  it('blocks unlock for active Helios-backed GitHub deployments with a status update timestamp', () => {
-    setEnvironment(
-      deployment('IN_PROGRESS', {
-        type: 'GITHUB',
-        agentDeployment: false,
-      })
-    );
-
-    expect(component.isDeploymentInProgress()).toBe(true);
-    expect(component.canUnlock()).toBe(false);
-    expect(component.getUnlockToolTip()).toBe('Cancel the ongoing deployment before unlocking this environment.');
   });
 
   it.each([
@@ -322,9 +309,16 @@ describe('EnvironmentActionsComponent', () => {
             provideNoopAnimations(),
             provideRouter([]),
             provideQueryClient(queryClient),
+            DatePipe,
             {
               provide: KeycloakService,
-              useValue: { isLoggedIn: () => true, getUserGithubId: () => currentGithubId, getPreferredUsername: () => 'test-user', linkIdentityProvider },
+              useValue: {
+                isLoggedIn: () => true,
+                getUserGithubId: () => currentGithubId,
+                getPreferredUsername: () => 'test-user',
+                isCurrentUser: () => true,
+                linkIdentityProvider,
+              },
             },
             { provide: PermissionService, useValue: { hasWritePermission: () => true, isAtLeastMaintainer: () => isMaintainer } },
           ],
@@ -345,6 +339,18 @@ describe('EnvironmentActionsComponent', () => {
           HTMLButtonElement | undefined;
         expect(button).toBeTruthy();
         expect(button!.disabled).toBe(true);
+      });
+
+      it('should show an enabled Deploy and Unlock for a historical GitHub deployment still in progress', async () => {
+        setEnvironment(deployment('IN_PROGRESS', { type: 'GITHUB', agentDeployment: false }), { effectivePlaybook: playbook });
+        await fixture.whenStable();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(deployButton()?.disabled).toBe(false);
+        expect(Array.from(host.querySelectorAll('button')).some(button => button.textContent?.includes('Cancel'))).toBe(false);
+        const unlockButton = host.querySelector('i-tabler[name="lock-open"]')?.closest('button');
+        expect(unlockButton).toBeTruthy();
+        expect(unlockButton?.disabled).toBe(false);
       });
 
       it('should not offer approving a waiting historical deployment on GitHub', async () => {

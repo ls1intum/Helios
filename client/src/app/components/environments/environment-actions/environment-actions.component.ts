@@ -159,12 +159,14 @@ export class EnvironmentActionsComponent {
     }
   });
 
-  readonly isDeploymentInProgress = computed(() => {
-    return this.isActiveDeployment(this.environment().latestDeployment);
-  });
+  /**
+   * Only a Helios Runner deployment counts as running, like on the Helios server: a historical GitHub deployment left in an
+   * active state is never updated again and must not hide Deploy or block Unlock.
+   */
+  readonly isDeploymentInProgress = computed(() => isAgentDeployment(this.environment()) && this.isActiveDeployment(this.environment().latestDeployment));
 
-  /** The Helios server refuses to unlock while the latest Helios deployment is active. */
-  readonly activeDeploymentBlocksUnlock = computed(() => this.isUnlockBlockingDeployment(this.environment().latestDeployment));
+  /** The Helios server refuses to unlock while the latest Helios Runner deployment is active. */
+  readonly activeDeploymentBlocksUnlock = computed(() => this.isDeploymentInProgress());
 
   /** A Helios Runner deployment whose cancellation is being sent or was already requested. */
   readonly isCancelling = computed(() => isAgentDeployment(this.environment()) && (this.cancelPending() || !!this.environment().latestDeployment?.cancelRequested));
@@ -214,9 +216,5 @@ export class EnvironmentActionsComponent {
 
   private isActiveDeployment(deployment: EnvironmentDeployment | undefined): boolean {
     return !!deployment?.state && ACTIVE_DEPLOYMENT_STATES.has(deployment.state);
-  }
-
-  private isUnlockBlockingDeployment(deployment: EnvironmentDeployment | undefined): boolean {
-    return this.isActiveDeployment(deployment) && !!deployment?.statusUpdatedAt;
   }
 }
