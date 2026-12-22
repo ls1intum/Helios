@@ -1949,6 +1949,7 @@ components:
           enum:
           - GITHUB
           - AGENT
+          readOnly: true
         agentOnline:
           type: boolean
         playbookOverride:

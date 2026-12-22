@@ -135,12 +135,12 @@ public class HeliosDeployment {
 
   /**
    * How this deployment is executed, copied from the environment when the deployment is created.
-   * Classifiers use this marker, never the environment's current method, so switching the method
-   * does not reclassify a deployment that is already in flight.
+   * New deployments are always {@code AGENT}; {@code GITHUB} marks historical deployments made
+   * before Helios 2.0.0.
    */
   @Enumerated(EnumType.STRING)
   @Column(name = "deployment_method", nullable = false, length = 20)
-  private Environment.DeploymentMethod deploymentMethod = Environment.DeploymentMethod.GITHUB;
+  private Environment.DeploymentMethod deploymentMethod = Environment.DeploymentMethod.AGENT;
 
   // Effective playbook location of the environment, snapshotted when the deployment is created.
   @Column(name = "playbook_repository", length = 200)

@@ -92,8 +92,8 @@ class AgentSchemaIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void environment_defaultsToGithubMethod() {
+  void environment_defaultsToAgentMethod() {
     Environment env = environmentRepository.findById(ENV).get();
-    assertThat(env.getDeploymentMethod()).isEqualTo(Environment.DeploymentMethod.GITHUB);
+    assertThat(env.getDeploymentMethod()).isEqualTo(Environment.DeploymentMethod.AGENT);
   }
 }

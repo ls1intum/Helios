@@ -49,7 +49,8 @@ public record EnvironmentDto(
     Long lockReservationThreshold,
     OffsetDateTime lockWillExpireAt,
     OffsetDateTime lockReservationWillExpireAt,
-    Environment.DeploymentMethod deploymentMethod,
+    // Output only: every environment uses the Helios Runner, and an update ignores this field.
+    @Schema(accessMode = Schema.AccessMode.READ_ONLY) Environment.DeploymentMethod deploymentMethod,
     Boolean agentOnline,
     PlaybookLocationDto playbookOverride,
     PlaybookLocationDto effectivePlaybook,
@@ -186,7 +187,7 @@ public record EnvironmentDto(
     return fromEnvironment(environment, latestUnion, latestStatus, estimate, null);
   }
 
-  /** Like above, with the online state of the environment's agent (null for GitHub). */
+  /** Like above, with whether an agent serving the environment is online (null when unknown). */
   public static EnvironmentDto fromEnvironment(
       Environment environment,
       LatestDeploymentUnion latestUnion,

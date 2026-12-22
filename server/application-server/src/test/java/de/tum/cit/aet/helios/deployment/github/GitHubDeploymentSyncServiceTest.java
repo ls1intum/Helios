@@ -45,6 +45,7 @@ class GitHubDeploymentSyncServiceTest {
 
     HeliosDeployment heliosDeployment = new HeliosDeployment();
     heliosDeployment.setEnvironment(environment);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     heliosDeployment.setBranchName("main");
     heliosDeployment.setUpdatedAt(deploymentUpdatedAt.minusMinutes(1));
 

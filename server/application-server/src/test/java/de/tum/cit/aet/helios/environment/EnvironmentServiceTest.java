@@ -14,9 +14,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.tum.cit.aet.helios.agent.AgentRepository;
 import de.tum.cit.aet.helios.auth.AuthService;
 import de.tum.cit.aet.helios.deployment.DeploymentException;
 import de.tum.cit.aet.helios.deployment.DeploymentRepository;
+import de.tum.cit.aet.helios.deployment.LatestDeploymentUnion;
 import de.tum.cit.aet.helios.environment.github.GitHubEnvironmentSyncService;
 import de.tum.cit.aet.helios.environment.protectionrules.ProtectionRuleRepository;
 import de.tum.cit.aet.helios.filters.RepositoryContext;
@@ -65,6 +67,7 @@ public class EnvironmentServiceTest {
   @Mock private GitHubEnvironmentSyncService environmentSyncService;
   @Mock private GitRepoRepository gitRepoRepository;
   @Mock private GitHubService gitHubService;
+  @Mock private AgentRepository agentRepository;
 
   @InjectMocks private EnvironmentService environmentService;
 
@@ -156,7 +159,10 @@ public class EnvironmentServiceTest {
 
     List<EnvironmentDto> result = environmentService.getAllEnvironments();
 
-    EnvironmentDto dto = EnvironmentDto.fromEnvironment(environment);
+    // No agent serves the environment, so the list reports it offline.
+    EnvironmentDto dto =
+        EnvironmentDto.fromEnvironment(
+            environment, LatestDeploymentUnion.none(), Optional.empty(), null, false);
 
     assertEquals(2, result.size());
     assertEquals(List.of(dto, dto), result);
@@ -171,7 +177,10 @@ public class EnvironmentServiceTest {
 
     List<EnvironmentDto> result = environmentService.getAllEnabledEnvironments();
 
-    EnvironmentDto dto = EnvironmentDto.fromEnvironment(environment);
+    // No agent serves the environment, so the list reports it offline.
+    EnvironmentDto dto =
+        EnvironmentDto.fromEnvironment(
+            environment, LatestDeploymentUnion.none(), Optional.empty(), null, false);
 
     assertEquals(2, result.size());
     assertEquals(List.of(dto, dto), result);
@@ -791,6 +800,8 @@ public class EnvironmentServiceTest {
       HeliosDeployment.Status status, OffsetDateTime statusUpdatedAt) {
     HeliosDeployment deployment = new HeliosDeployment();
     deployment.setEnvironment(environment);
+    // The stale-deployment timeouts covered here apply to historical GitHub deployments only.
+    deployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
     deployment.setStatus(status);
     deployment.setStatusUpdatedAt(statusUpdatedAt);
     return deployment;

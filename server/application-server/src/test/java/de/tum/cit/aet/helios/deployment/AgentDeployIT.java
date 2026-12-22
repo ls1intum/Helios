@@ -35,7 +35,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.kohsuke.github.GHRepository;
@@ -387,107 +386,44 @@ class AgentDeployIT extends HeliosIntegrationTest {
   }
 
   @Test
-  void changingTheDeploymentMethod_isRefusedWhileDeploymentIsActive() throws Exception {
+  void updatingAnEnvironment_ignoresTheDeploymentMethod() throws Exception {
     deploy(AGENT_ENV, SHA);
-    final long id = onlyDeploymentId(AGENT_ENV);
 
-    assertThatThrownBy(() -> updateMethod(AGENT_ENV, "GITHUB"))
-        .isInstanceOfSatisfying(
-            ResponseStatusException.class,
-            e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+    // An active deployment no longer blocks saving the settings, and the method stays AGENT.
+    updateEnvironment(AGENT_ENV, "GITHUB");
+
     assertThat(environmentRepository.findById(AGENT_ENV).orElseThrow().getDeploymentMethod())
         .isEqualTo(Environment.DeploymentMethod.AGENT);
-    // saving other settings with the unchanged method is still possible
-    updateMethod(AGENT_ENV, "AGENT");
-
-    jdbc.update("UPDATE helios_deployment SET status = 'CANCELLED' WHERE id = ?", id);
-    updateMethod(AGENT_ENV, "GITHUB");
-    assertThat(environmentRepository.findById(AGENT_ENV).orElseThrow().getDeploymentMethod())
-        .isEqualTo(Environment.DeploymentMethod.GITHUB);
   }
 
   @Test
-  void deployWhileTheMethodChanges_waitsForTheChangeAndIsRefused() throws Exception {
-    CountDownLatch changed = new CountDownLatch(1);
-    CountDownLatch commit = new CountDownLatch(1);
+  void deploy_waitsForTheEnvironmentRowLock() throws Exception {
+    CountDownLatch locked = new CountDownLatch(1);
+    CountDownLatch release = new CountDownLatch(1);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
-      // The method change is saved but not yet committed while the deploy runs.
-      final Future<?> change =
+      final Future<?> holder =
           pool.submit(
-              () -> {
-                updateMethodInTransaction(
-                    AGENT_ENV,
-                    "GITHUB",
-                    () -> {
-                      changed.countDown();
-                      await(commit);
-                    });
-                return null;
-              });
-      assertThat(changed.await(10, TimeUnit.SECONDS)).isTrue();
+              () ->
+                  transactionTemplate.executeWithoutResult(
+                      tx -> {
+                        environmentRepository.lockById(AGENT_ENV).orElseThrow();
+                        locked.countDown();
+                        await(release);
+                      }));
+      assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
       final Future<?> deployment = pool.submit(() -> deploy(AGENT_ENV, SHA));
       Thread.sleep(500);
-      commit.countDown();
-      change.get(10, TimeUnit.SECONDS);
+      assertThat(deployment.isDone()).isFalse();
 
-      assertThatThrownBy(() -> deployment.get(10, TimeUnit.SECONDS))
-          .hasCauseInstanceOf(ResponseStatusException.class);
+      release.countDown();
+      holder.get(10, TimeUnit.SECONDS);
+      deployment.get(10, TimeUnit.SECONDS);
     } finally {
-      commit.countDown();
+      release.countDown();
       pool.shutdownNow();
     }
-    assertThat(environmentRepository.findById(AGENT_ENV).orElseThrow().getDeploymentMethod())
-        .isEqualTo(Environment.DeploymentMethod.GITHUB);
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM helios_deployment WHERE environment_id = ?",
-                Long.class,
-                AGENT_ENV))
-        .isZero();
-  }
-
-  @Test
-  void deployWhenTheMethodChangesAfterValidation_isRefusedAndLeavesNoLock() {
-    final long testEnv = 14L;
-    jdbc.update(
-        "INSERT INTO environment (id, repository_id, name, enabled, locked, type, "
-            + "deployment_method, version) VALUES (?, ?, 'test-env', true, false, 'TEST', "
-            + "'AGENT', 0)",
-        testEnv,
-        REPO);
-    RepositoryContext.setRepositoryId(String.valueOf(REPO));
-    try {
-      agentService.create("test-runner", Set.of(testEnv));
-    } finally {
-      RepositoryContext.clear();
-    }
-    // The permission check runs after the environment was loaded: switch the method right then.
-    AtomicBoolean switched = new AtomicBoolean();
-    when(authService.hasRole(anyString()))
-        .thenAnswer(
-            i -> {
-              if (switched.compareAndSet(false, true)) {
-                jdbc.update(
-                    "UPDATE environment SET deployment_method = 'GITHUB' WHERE id = ?", testEnv);
-              }
-              return true;
-            });
-
-    assertThatThrownBy(() -> deploy(testEnv, SHA))
-        .isInstanceOfSatisfying(
-            ResponseStatusException.class,
-            e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT count(*) FROM helios_deployment WHERE environment_id = ?",
-                Long.class,
-                testEnv))
-        .isZero();
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT locked FROM environment WHERE id = ?", Boolean.class, testEnv))
-        .isFalse();
+    assertThat(statusOf(onlyDeploymentId(AGENT_ENV))).isEqualTo("QUEUED");
   }
 
   private static void await(CountDownLatch latch) {
@@ -499,13 +435,8 @@ class AgentDeployIT extends HeliosIntegrationTest {
     }
   }
 
-  private void updateMethod(long environmentId, String method) throws Exception {
-    updateMethodInTransaction(environmentId, method, () -> {});
-  }
-
-  /** Changes the method and runs {@code beforeCommit} inside the same transaction. */
-  private void updateMethodInTransaction(long environmentId, String method, Runnable beforeCommit)
-      throws Exception {
+  /** Saves the environment settings with the given (ignored) {@code deploymentMethod}. */
+  private void updateEnvironment(long environmentId, String method) throws Exception {
     EnvironmentDto dto =
         objectMapper.readValue(
             "{\"id\":" + environmentId + ",\"name\":\"agent-env\",\"enabled\":true,"
@@ -513,12 +444,7 @@ class AgentDeployIT extends HeliosIntegrationTest {
             EnvironmentDto.class);
     RepositoryContext.setRepositoryId(String.valueOf(REPO));
     try {
-      transactionTemplate.executeWithoutResult(
-          tx -> {
-            environmentService.updateEnvironment(environmentId, dto);
-            environmentRepository.flush();
-            beforeCommit.run();
-          });
+      environmentService.updateEnvironment(environmentId, dto);
     } finally {
       RepositoryContext.clear();
     }

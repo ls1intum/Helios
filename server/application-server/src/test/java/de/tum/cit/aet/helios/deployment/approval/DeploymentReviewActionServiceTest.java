@@ -576,6 +576,8 @@ class DeploymentReviewActionServiceTest {
     private HeliosDeployment newHeliosDeployment() {
       HeliosDeployment d = new HeliosDeployment();
       d.setId(DEPLOYMENT_ID);
+      // Historical GitHub deployment; agent tests switch the method explicitly.
+      d.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
       d.setWorkflowRunId(WORKFLOW_RUN_ID);
       User creator = new User();
       creator.setLogin(CREATOR);

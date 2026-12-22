@@ -134,14 +134,11 @@ public class DeploymentService {
     validateDeployRequest(deployRequest);
     final Environment environment =
         loadEnvironmentWithDeployPermission(deployRequest.environmentId());
-    // The method the request is validated for; the row lock refuses the deploy if it changed.
-    final Environment.DeploymentMethod method = environment.getDeploymentMethod();
-    if (method == Environment.DeploymentMethod.AGENT) {
+    if (environment.getDeploymentMethod() == Environment.DeploymentMethod.AGENT) {
       // Refuse before locking so a rejected request never leaves the environment locked.
       final AgentDeployPlan plan = validateAgentDeployRequest(environment, deployRequest);
       withEnvironmentRowLock(
           environment.getId(),
-          method,
           () -> {
             queueAgentDeployment(lockEnvironment(environment), deployRequest, plan);
             return null;
@@ -158,7 +155,6 @@ public class DeploymentService {
     GitHubDeployStart start =
         withEnvironmentRowLock(
             environment.getId(),
-            method,
             () -> {
               Environment target = lockEnvironment(environment);
               Workflow deploymentWorkflow = target.getDeploymentWorkflow();
@@ -192,23 +188,17 @@ public class DeploymentService {
       Environment environment, Workflow workflow, HeliosDeployment deployment) {}
 
   /**
-   * Runs {@code create} in a transaction holding the environment's row lock, which a change of the
-   * deployment method takes as well. Either the change waits and then sees the new deployment as
-   * active, or the deployment waits and is refused because the method it was validated for changed.
-   * {@code create} also takes the application-level lock of a test environment, so a refusal or a
-   * failure while creating leaves that lock unset.
+   * Runs {@code create} in a transaction holding the environment's row lock, so deployments to the
+   * same environment are created one after another. {@code create} also takes the
+   * application-level lock of a test environment, so a failure while creating leaves that lock
+   * unset.
    */
-  private <T> T withEnvironmentRowLock(
-      Long environmentId, Environment.DeploymentMethod validatedMethod, Supplier<T> create) {
+  private <T> T withEnvironmentRowLock(Long environmentId, Supplier<T> create) {
     return transactionTemplate.execute(
         status -> {
           environmentRepository
-              .lockIfDeploymentMethod(environmentId, validatedMethod)
-              .orElseThrow(
-                  () ->
-                      new ResponseStatusException(
-                          HttpStatus.CONFLICT,
-                          "The deployment method of this environment changed. Please try again."));
+              .lockById(environmentId)
+              .orElseThrow(() -> new DeploymentException("Environment not found"));
           return create.get();
         });
   }
@@ -219,8 +209,7 @@ public class DeploymentService {
     }
   }
 
-  // The type lookup is scoped to the current repository; the deployment method (which decides
-  // whether a linked TUM identity is needed) comes from the loaded environment.
+  // The type lookup is scoped to the current repository.
   private Environment loadEnvironmentWithDeployPermission(Long environmentId) {
     Environment.Type environmentType =
         this.environmentService
@@ -228,7 +217,7 @@ public class DeploymentService {
             .orElseThrow(() -> new DeploymentException("Environment not found"));
     Environment environment = loadEnvironment(environmentId);
 
-    if (!canDeployToEnvironment(environmentType, environment.getDeploymentMethod())) {
+    if (!canDeployToEnvironment(environmentType)) {
       throw new SecurityException("Insufficient permissions to deploy to this environment");
     }
     return environment;
@@ -393,14 +382,12 @@ public class DeploymentService {
   }
 
   /**
-   * Whether the current user may deploy to (and cancel deployments of) an environment. Agent
-   * environments additionally require a linked TUM identity unless {@code
-   * helios.deployment.require-tum} is off, so a GitHub credential alone cannot deploy there.
+   * Whether the current user may deploy to (and cancel deployments of) an environment. A linked
+   * TUM identity is required as well unless {@code helios.deployment.require-tum} is off, so a
+   * GitHub credential alone cannot deploy.
    */
-  public boolean canDeployToEnvironment(
-      Environment.Type environmentType, Environment.DeploymentMethod deploymentMethod) {
-    if (deploymentMethod == Environment.DeploymentMethod.AGENT
-        && tumIdentityPolicy.isRequired()
+  public boolean canDeployToEnvironment(Environment.Type environmentType) {
+    if (tumIdentityPolicy.isRequired()
         && !authService.hasRole(TumIdentityPolicy.TUM_AUTHORITY)) {
       return false;
     }
@@ -718,8 +705,7 @@ public class DeploymentService {
       throw new ResponseStatusException(
           HttpStatus.CONFLICT, "Only deployments to agent environments can be cancelled here");
     }
-    if (!canDeployToEnvironment(
-        deployment.getEnvironment().getType(), deployment.getDeploymentMethod())) {
+    if (!canDeployToEnvironment(deployment.getEnvironment().getType())) {
       throw new SecurityException("Insufficient permissions to cancel this deployment");
     }
 

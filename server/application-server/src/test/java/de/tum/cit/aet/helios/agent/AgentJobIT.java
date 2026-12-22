@@ -550,10 +550,10 @@ class AgentJobIT extends HeliosIntegrationTest {
   // ---- environment DTO ----
 
   @Test
-  void environmentDto_agentOnline_followsLastSeen_andIsNullForGithub() throws Exception {
+  void environmentDto_agentOnline_followsLastSeen_andIsFalseWithoutAgent() throws Exception {
     jdbc.update(
         "INSERT INTO environment (id, repository_id, name, enabled, locked, version) "
-            + "VALUES (13, ?, 'env-gh', true, false, 0)",
+            + "VALUES (13, ?, 'env-no-agent', true, false, 0)",
         REPO);
     jdbc.update(
         "UPDATE agent SET last_seen_at = ? WHERE id = ?",
@@ -567,7 +567,7 @@ class AgentJobIT extends HeliosIntegrationTest {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$[?(@.name=='env-1')].agentOnline", contains(true)))
         .andExpect(jsonPath("$[?(@.name=='env-2')].agentOnline", contains(false)))
-        .andExpect(jsonPath("$[?(@.name=='env-gh')].agentOnline", contains(nullValue())));
+        .andExpect(jsonPath("$[?(@.name=='env-no-agent')].agentOnline", contains(false)));
   }
 
   // ---- races, status and log edge cases ----

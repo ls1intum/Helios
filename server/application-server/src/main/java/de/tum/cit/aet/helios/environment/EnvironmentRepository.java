@@ -32,17 +32,7 @@ public interface EnvironmentRepository extends JpaRepository<Environment, Long> 
   @Query("UPDATE Environment e SET e.deployedAt = :deployedAt WHERE e.id = :id")
   int updateDeployedAt(@Param("id") Long id, @Param("deployedAt") OffsetDateTime deployedAt);
 
-  /**
-   * Row lock taken by a change of the deployment method and by the creation of a deployment, so
-   * the two are serialized. The method condition is evaluated by the locking query itself, so it
-   * reflects a change committed while waiting for the lock; empty means the method differs.
-   */
-  @Lock(LockModeType.PESSIMISTIC_WRITE)
-  @Query("SELECT e FROM Environment e WHERE e.id = :id AND e.deploymentMethod = :method")
-  Optional<Environment> lockIfDeploymentMethod(
-      @Param("id") Long id, @Param("method") Environment.DeploymentMethod method);
-
-  /** The row lock of {@link #lockIfDeploymentMethod}, regardless of the method. */
+  /** Row lock taken by the creation of a deployment, so deployments per environment serialize. */
   @Lock(LockModeType.PESSIMISTIC_WRITE)
   @Query("SELECT e FROM Environment e WHERE e.id = :id")
   Optional<Environment> lockById(@Param("id") Long id);

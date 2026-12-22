@@ -157,11 +157,14 @@ public class Environment extends RepositoryFilterEntity {
 
   @Column(name = "deployment_method", nullable = false, length = 20)
   @Enumerated(EnumType.STRING)
-  private DeploymentMethod deploymentMethod = DeploymentMethod.GITHUB;
+  private DeploymentMethod deploymentMethod = DeploymentMethod.AGENT;
 
-  /** How deployments to this environment are executed. */
+  /** How deployments to this environment are executed; every environment uses the Helios Runner. */
   public enum DeploymentMethod {
-    /** GitHub workflow plus gateway (UI label "GitHub + Gateway"). */
+    /**
+     * GitHub workflow plus gateway, retired in Helios 2.0.0. Kept only so historical deployments
+     * still load; nothing creates it anymore.
+     */
     GITHUB,
     /** Helios Runner agent (UI label "Helios Runner"). */
     AGENT
