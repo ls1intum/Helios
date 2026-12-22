@@ -36,17 +36,6 @@ public interface HeliosDeploymentRepository extends JpaRepository<HeliosDeployme
       "SELECT hd FROM HeliosDeployment hd "
           + "JOIN hd.environment e "
           + "JOIN e.repository r "
-          + "WHERE r.id = :repositoryId "
-          + "AND hd.branchName = :branchName "
-          + "AND hd.deploymentId IS NULL "
-          + "ORDER BY hd.createdAt DESC")
-  List<HeliosDeployment> findByRepositoryIdAndBranchNameAndDeploymentIdIsNullOrderByCreatedAtDesc(
-      @Param("repositoryId") Long repositoryId, @Param("branchName") String branchName);
-
-  @Query(
-      "SELECT hd FROM HeliosDeployment hd "
-          + "JOIN hd.environment e "
-          + "JOIN e.repository r "
           + "WHERE r.repositoryId = :repositoryId "
           + "AND hd.sourceBranchName = :sourceBranchName "
           + "AND (hd.deploymentId IS NULL OR hd.branchName <> hd.sourceBranchName) "

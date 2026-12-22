@@ -5,7 +5,6 @@ import de.tum.cit.aet.helios.deployment.Deployment;
 import de.tum.cit.aet.helios.environment.Environment;
 import de.tum.cit.aet.helios.pullrequest.PullRequest;
 import de.tum.cit.aet.helios.user.User;
-import de.tum.cit.aet.helios.workflow.WorkflowRun;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -205,32 +204,6 @@ public class HeliosDeployment {
     this.status = status;
     // Automatically update timestamp when status is updated
     this.statusUpdatedAt = OffsetDateTime.now();
-  }
-
-  public static Status mapWorkflowRunStatus(
-      WorkflowRun.Status status, WorkflowRun.Conclusion conclusion) {
-    return switch (status) {
-      case PENDING, WAITING, REQUESTED -> Status.WAITING;
-      case QUEUED -> Status.QUEUED;
-      case IN_PROGRESS -> Status.IN_PROGRESS;
-      case COMPLETED -> mapCompletedConclusion(conclusion);
-      case CANCELLED -> Status.CANCELLED;
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case FAILURE, ACTION_REQUIRED, TIMED_OUT -> Status.FAILED;
-      case NEUTRAL, SKIPPED, STALE, UNKNOWN -> Status.UNKNOWN;
-    };
-  }
-
-  private static Status mapCompletedConclusion(WorkflowRun.Conclusion conclusion) {
-    if (conclusion == null) {
-      return Status.UNKNOWN;
-    }
-    return switch (conclusion) {
-      case SUCCESS -> Status.DEPLOYMENT_SUCCESS;
-      case CANCELLED -> Status.CANCELLED;
-      case FAILURE, STARTUP_FAILURE, TIMED_OUT, ACTION_REQUIRED -> Status.FAILED;
-      case NEUTRAL, SKIPPED, STALE, UNKNOWN -> Status.UNKNOWN;
-    };
   }
 
   public static Deployment.State mapHeliosStatusToDeploymentState(
