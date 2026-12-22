@@ -2,7 +2,6 @@ package de.tum.cit.aet.helios.deployment.approval;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -28,18 +27,15 @@ import org.springframework.web.server.ResponseStatusException;
 /**
  * Verifies that {@link GlobalExceptionHandler} lets a deliberate {@link ResponseStatusException}
  * keep its status and reason on the way to the client, instead of the generic {@code Exception}
- * handler flattening it to a 500 "internal server error". This is what makes an approval that
- * GitHub rejects (e.g. an expired token → 502) show the reviewer a real, actionable message.
+ * handler flattening it to a 500 "internal server error". This is what makes a refused approval
+ * (e.g. of a deployment that was already resolved → 409) show the reviewer a real, actionable
+ * message.
  */
 @AutoConfigureMockMvc(addFilters = false)
 @Import(GlobalExceptionHandler.class)
 @ContextConfiguration(classes = DeploymentApprovalController.class)
 @WebMvcTest(DeploymentApprovalController.class)
 class DeploymentApprovalControllerErrorHandlingTest {
-
-  private static final String EXPIRED_AUTH_REASON =
-      "GitHub rejected the request because your GitHub authorization has expired. "
-          + "Please sign out of Helios and sign in again, then retry.";
 
   @Autowired private MockMvc mockMvc;
 
@@ -48,15 +44,20 @@ class DeploymentApprovalControllerErrorHandlingTest {
   @MockitoBean private AuthService authService;
 
   @Test
-  void badGatewayFromServiceReachesClientWithStatusAndReason() throws Exception {
+  void conflictFromServiceReachesClientWithStatusAndReason() throws Exception {
     when(reviewActionService.approveAsCurrentUser(anyLong(), any()))
-        .thenThrow(new ResponseStatusException(HttpStatus.BAD_GATEWAY, EXPIRED_AUTH_REASON));
+        .thenThrow(
+            new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                DeploymentReviewActionService.STARTED_THROUGH_GITHUB_MESSAGE));
 
     mockMvc
         .perform(post("/api/deployments/{deploymentId}/approve", 9436L))
-        .andExpect(status().isBadGateway())
-        .andExpect(jsonPath("$.status").value(502))
-        .andExpect(jsonPath("$.message").value(EXPIRED_AUTH_REASON));
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.status").value(409))
+        .andExpect(
+            jsonPath("$.message")
+                .value(DeploymentReviewActionService.STARTED_THROUGH_GITHUB_MESSAGE));
   }
 
   @Test
@@ -70,7 +71,9 @@ class DeploymentApprovalControllerErrorHandlingTest {
 
     InOrder order = inOrder(approvalRequestRepository);
     order.verify(approvalRequestRepository).attachUnassignedToReviewer(10L, "alice");
-    order.verify(approvalRequestRepository).findByReviewerAndStateIn(eq(10L), any(), any());
+    order
+        .verify(approvalRequestRepository)
+        .findByReviewerAndState(10L, DeploymentApprovalRequest.State.PENDING);
   }
 
   @Test

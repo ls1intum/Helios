@@ -113,9 +113,9 @@ public class HeliosDeployment {
   private OffsetDateTime workflowStartedAt;
 
   /**
-   * What Helios decided to do about required-reviewer approval when the {@code deployment_status}
-   * webhook landed in WAITING state. Stamped from {@code ApprovalService} for audit visibility and
-   * to short-circuit duplicate processing.
+   * Historical only: what Helios decided about required-reviewer approval of a GitHub deployment
+   * (before 2.0.0) when its {@code deployment_status} webhook landed in WAITING state. Nothing sets
+   * it anymore; it is kept so those rows still load.
    */
   @Enumerated(EnumType.STRING)
   @Column(name = "auto_approval_decision", length = 40)
@@ -159,7 +159,7 @@ public class HeliosDeployment {
 
   // Enum to represent deployment status
   public enum Status {
-    /** Deployment called and waiting GitHub webhook listener. */
+    /** Deployment waits for the approval of a required reviewer. */
     WAITING,
     /** The queued. */
     QUEUED,
@@ -170,8 +170,8 @@ public class HeliosDeployment {
     /** Deployment failed (Whether the deployment or optional build failed). */
     FAILED,
     /**
-     * Deployment failed due to an I/O error. This only shows that there were a problem dispatching
-     * the workflow.
+     * Historical only: dispatching the GitHub workflow of a deployment (before 2.0.0) failed with
+     * an I/O error.
      */
     IO_ERROR,
     /** Deployment was cancelled. */
@@ -180,7 +180,10 @@ public class HeliosDeployment {
     UNKNOWN;
   }
 
-  /** Outcome of Helios's reviewer-aware auto-approval branch when the WAITING webhook arrives. */
+  /**
+   * Historical only: outcome of the auto-approval of a GitHub deployment before 2.0.0. Kept so
+   * those rows still load.
+   */
   public enum AutoApprovalDecision {
     /** No required-reviewer protection rule, or the environment doesn't gate on reviewers. */
     NOT_APPLICABLE,

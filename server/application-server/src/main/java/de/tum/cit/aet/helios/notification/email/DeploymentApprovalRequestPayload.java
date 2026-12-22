@@ -5,13 +5,14 @@ import de.tum.cit.aet.helios.notification.NotificationPreference;
 /**
  * Payload for the {@code deployment-approval-request} e-mail notification.
  *
- * <p>Sent to each User-type required reviewer when a deployment to a protected GitHub
- * environment is deferred to manual review (see {@code ApprovalService.reviewDeployment}'s
- * {@code DEFERRED_TO_REVIEWERS} branch). The "Review in Helios" link in the email lands
- * the reviewer on {@code /pending-approvals?focus=<deploymentId>}; authentication is the
- * regular Keycloak login flow + reviewer-list authorization on the approve/decline
- * endpoints — no extra token in the URL, so leaked emails cannot grant approval to the
- * wrong recipient.
+ * <p>Not sent at the moment: it was sent to each User-type required reviewer of a GitHub
+ * deployment deferred to manual review, which Helios 2.0.0 no longer runs. It is kept, together
+ * with its notification preference, so Helios Runner deployments can send it again.
+ *
+ * <p>The "Review in Helios" link in the email lands the reviewer on
+ * {@code /pending-approvals?focus=<deploymentId>}; authentication is the regular Keycloak login
+ * flow + reviewer-list authorization on the approve/decline endpoints — no extra token in the
+ * URL, so leaked emails cannot grant approval to the wrong recipient.
  *
  * @param username           the reviewer's login (recipient personalisation)
  * @param environmentName    the environment requiring review

@@ -14,7 +14,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import java.time.Duration;
 import java.time.OffsetDateTime;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -24,21 +23,20 @@ import lombok.ToString;
 /**
  * One row per (deployment, reviewer) tracking the lifecycle of an approval decision.
  *
- * <p>Three sources of decisions converge here, distinguished by {@link Via}:
+ * <p>Sources of decisions are distinguished by {@link Via}:
  *
  * <ul>
- *   <li>{@code AUTO} — Helios auto-approved on behalf of the deployer because they're a required
- *       reviewer (Phase 1). No token is issued.
- *   <li>{@code IN_APP} — A reviewer clicked Approve/Decline inside Helios (Phase 2).
+ *   <li>{@code IN_APP} — A reviewer clicked Approve/Decline inside Helios.
  *   <li>{@code EMAIL_LINK} — A reviewer responded via a one-click link in a Helios-issued email
- *       (Phase 3, not yet wired). {@link #tokenHash} carries the SHA-256 of the link's token.
+ *       (not yet wired). {@link #tokenHash} carries the SHA-256 of the link's token.
+ *   <li>{@code AUTO} — Historical only: before 2.0.0 Helios auto-approved GitHub deployments on
+ *       behalf of a deployer who was a required reviewer.
  * </ul>
  *
- * <p>The {@link State} machine starts in {@code PENDING} (for any IN_APP/EMAIL_LINK request that
- * was created proactively). For AUTO rows the row is created already in a terminal state
- * ({@code APPROVED} or {@code FAILED_AT_GITHUB}). Once any sibling row for the same deployment
- * resolves, the remaining outstanding rows are flipped to {@code CONSUMED_BY_OTHER} in the same
- * transaction so the UI can show "already handled".
+ * <p>The {@link State} machine starts in {@code PENDING}: a row is created for every required
+ * reviewer when a deployment is queued. Once any sibling row for the same deployment resolves, the
+ * remaining outstanding rows are flipped to {@code CONSUMED_BY_OTHER} in the same transaction so
+ * the UI can show "already handled".
  */
 @Entity
 @Table(name = "deployment_approval_request")
@@ -47,13 +45,6 @@ import lombok.ToString;
 @NoArgsConstructor
 @ToString(exclude = {"heliosDeployment", "reviewer"})
 public class DeploymentApprovalRequest {
-
-  /**
-   * GitHub fails a job that has waited for approval for 30 days, after which the deployment can no
-   * longer be approved or rejected. A request older than this can never be acted on, so it is
-   * hidden from the pending list and swept to {@link State#EXPIRED}.
-   */
-  public static final Duration GITHUB_APPROVAL_WINDOW = Duration.ofDays(30);
 
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -125,23 +116,23 @@ public class DeploymentApprovalRequest {
   public enum State {
     /** A reviewer can still act on this. */
     PENDING,
-    /** Reviewer approved (or auto-approval succeeded). Terminal. */
+    /** Reviewer approved. Terminal. */
     APPROVED,
-    /** Reviewer declined (GitHub workflow rejected). Terminal. */
+    /** Reviewer declined. Terminal. */
     DECLINED,
-    /** Token TTL elapsed without a response. Terminal. */
+    /** The request can no longer be acted on (e.g. the deployment was cancelled). Terminal. */
     EXPIRED,
     /** Another reviewer resolved the deployment first. Terminal. */
     CONSUMED_BY_OTHER,
     /**
-     * The user clicked Approve/Decline but the GitHub call failed (token exchange, 5xx, reviewer
-     * lost access). Distinct from a missed click — used to surface a clean retry path.
+     * Historical only: before 2.0.0 the user clicked Approve/Decline on a GitHub deployment but the
+     * GitHub call failed. Kept so those rows still load; nothing creates it anymore.
      */
     FAILED_AT_GITHUB
   }
 
   public enum Via {
-    /** Helios auto-approved on behalf of a deployer who is a required reviewer. */
+    /** Historical only: Helios auto-approved a GitHub deployment before 2.0.0. */
     AUTO,
     /** A reviewer used the Helios UI directly. */
     IN_APP,

@@ -963,9 +963,8 @@ public class EnvironmentService {
    * constructing the public-facing DTO; returns the GitHub logins / team slugs directly along with
    * whether the rule even exists and whether self-review is prevented.
    *
-   * <p>An {@link Optional#empty()} result means "no {@code REQUIRED_REVIEWERS} rule here" —
-   * the deployment is not gated on reviewers (it may still be gated on wait-timer or branch
-   * policy, which GitHub handles itself).
+   * <p>An {@link Optional#empty()} result means "no {@code REQUIRED_REVIEWERS} rule here" — the
+   * deployment is not gated on reviewers.
    */
   public Optional<ReviewerResolution> resolveReviewers(Long environmentId) {
     return protectionRuleRepository
@@ -994,45 +993,25 @@ public class EnvironmentService {
               } catch (JsonProcessingException e) {
                 log.error(
                     "Failed to parse reviewers for environment {}: {}. Treating the rule as "
-                        + "unresolved (deployment left for manual review) rather than deferring to "
-                        + "zero reviewers, which would have stamped DEFERRED and notified nobody.",
+                        + "unresolved rather than as a rule with zero reviewers.",
                     environmentId,
                     e.getMessage());
                 return null; // -> Optional.empty(): the caller treats this as "no actionable rule".
               }
               // A null prevent_self_review from GitHub collapses to false (self-review allowed),
-              // matching GitHub's own default; auto-approval still only fires for an explicitly
-              // configured User-type reviewer, so this is the safe default.
+              // matching GitHub's own default.
               return new ReviewerResolution(
                   Boolean.TRUE.equals(rule.getPreventSelfReview()), userLogins, teamSlugs);
             });
   }
 
   /**
-   * Convenience predicate: is the user one of the User-type required reviewers for this env?
-   * Returns {@code false} if there's no rule, or only Team-type reviewers (which Helios doesn't yet
-   * expand to members).
-   */
-  public boolean isUserRequiredReviewer(Long environmentId, String userLogin) {
-    if (userLogin == null) {
-      return false;
-    }
-    return resolveReviewers(environmentId)
-        .map(r -> r.userLogins().contains(userLogin))
-        .orElse(false);
-  }
-
-  /**
    * Lean reviewer info for the approval flow. {@code userLogins} are GitHub User-type required
-   * reviewers; {@code teamSlugs} are Team-type reviewers (left unexpanded for now — Helios falls
-   * back to today's "impersonate creator" behaviour when teams are present).
+   * reviewers; {@code teamSlugs} are Team-type reviewers (left unexpanded for now, so a rule with
+   * only Team-type reviewers cannot be used for a deployment).
    */
   public record ReviewerResolution(
-      boolean preventSelfReview, Set<String> userLogins, Set<String> teamSlugs) {
-    public boolean hasTeamReviewers() {
-      return !teamSlugs.isEmpty();
-    }
-  }
+      boolean preventSelfReview, Set<String> userLogins, Set<String> teamSlugs) {}
 
   /**
    * Synchronizes the environments of the current repository with the GitHub repository.

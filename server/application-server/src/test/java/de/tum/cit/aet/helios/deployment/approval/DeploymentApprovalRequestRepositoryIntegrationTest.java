@@ -3,8 +3,6 @@ package de.tum.cit.aet.helios.deployment.approval;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.zonky.test.db.AutoConfigureEmbeddedDatabase;
-import java.time.OffsetDateTime;
-import java.util.List;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,10 +17,9 @@ import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * Integration test for the queries behind the pending-approvals list and the stale-request sweep,
- * run against the real Flyway schema on an embedded PostgreSQL (zonky). It proves what a mocked
- * repository cannot: the 30-day cut-off in the list query, the state filter, and that the bulk
- * update archives only open rows that are older than the cut-off.
+ * Integration test for the queries behind the pending-approvals list, run against the real Flyway
+ * schema on an embedded PostgreSQL (zonky). It proves what a mocked repository cannot: the state
+ * filter of the list query and attaching rows stored only by login.
  */
 @DataJpaTest(properties = {"spring.flyway.enabled=true", "spring.jpa.hibernate.ddl-auto=none"})
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -42,10 +39,6 @@ class DeploymentApprovalRequestRepositoryIntegrationTest {
   }
 
   private static final long REVIEWER_ID = 10L;
-  private static final List<DeploymentApprovalRequest.State> OPEN =
-      List.of(
-          DeploymentApprovalRequest.State.PENDING,
-          DeploymentApprovalRequest.State.FAILED_AT_GITHUB);
 
   @Autowired private DeploymentApprovalRequestRepository repository;
   @Autowired private DataSource dataSource;
@@ -71,17 +64,17 @@ class DeploymentApprovalRequestRepositoryIntegrationTest {
               + "VALUES (?, 1, now(), now(), now(), 'WAITING', 'alice')",
           id);
     }
-    // 1: old FAILED_AT_GITHUB (the real-world leftover) - must disappear
-    insertRequest(1, "FAILED_AT_GITHUB", "40 days");
-    // 2: old PENDING - must disappear
+    // 1: FAILED_AT_GITHUB, only left by GitHub deployments before 2.0.0 - not listed
+    insertRequest(1, "FAILED_AT_GITHUB", "10 days");
+    // 2: old PENDING - listed: Helios Runner deployments have no approval window
     insertRequest(2, "PENDING", "31 days");
-    // 3: recent PENDING - must stay
+    // 3: recent PENDING - listed
     insertRequest(3, "PENDING", "2 days");
-    // 4: recent FAILED_AT_GITHUB - must stay (retry path)
-    insertRequest(4, "FAILED_AT_GITHUB", "10 days");
-    // 5: old but already APPROVED - never touched
+    // 4: EXPIRED - not listed
+    insertRequest(4, "EXPIRED", "10 days");
+    // 5: APPROVED - not listed
     insertRequest(5, "APPROVED", "60 days");
-    // 6: old DECLINED - never touched
+    // 6: DECLINED - not listed
     insertRequest(6, "DECLINED", "60 days");
   }
 
@@ -97,24 +90,14 @@ class DeploymentApprovalRequestRepositoryIntegrationTest {
         state);
   }
 
-  private String stateOf(long deploymentId) {
-    return jdbc.queryForObject(
-        "SELECT state FROM deployment_approval_request WHERE helios_deployment_id = ?",
-        String.class,
-        deploymentId);
-  }
-
   @Test
-  void pendingListHidesRequestsOlderThanGitHubsApprovalWindow() {
+  void pendingListShowsOnlyPendingRequests_regardlessOfTheirAge() {
     var visible =
-        repository.findByReviewerAndStateIn(
-            REVIEWER_ID,
-            OPEN,
-            OffsetDateTime.now().minus(DeploymentApprovalRequest.GITHUB_APPROVAL_WINDOW));
+        repository.findByReviewerAndState(REVIEWER_ID, DeploymentApprovalRequest.State.PENDING);
 
     assertThat(visible)
         .extracting(r -> r.getHeliosDeployment().getId())
-        .containsExactlyInAnyOrder(3L, 4L);
+        .containsExactly(3L, 2L);
   }
 
   @Test
@@ -138,49 +121,14 @@ class DeploymentApprovalRequestRepositoryIntegrationTest {
 
     assertThat(attached).isEqualTo(1);
     assertThat(
-            repository.findByReviewerAndStateIn(
-                REVIEWER_ID,
-                OPEN,
-                OffsetDateTime.now().minus(DeploymentApprovalRequest.GITHUB_APPROVAL_WINDOW)))
+            repository.findByReviewerAndState(
+                REVIEWER_ID, DeploymentApprovalRequest.State.PENDING))
         .extracting(r -> r.getHeliosDeployment().getId())
-        .containsExactlyInAnyOrder(3L, 4L, 7L);
+        .containsExactlyInAnyOrder(2L, 3L, 7L);
     assertThat(
             jdbc.queryForObject(
                 "SELECT reviewer_id IS NULL FROM deployment_approval_request "
                     + "WHERE helios_deployment_id = 8",
-                Boolean.class))
-        .isTrue();
-  }
-
-  @Test
-  void sweepArchivesOnlyOpenRequestsOlderThanTheCutoff() {
-    OffsetDateTime now = OffsetDateTime.now();
-
-    int archived =
-        repository.expireOpenRequestsCreatedBefore(
-            now.minus(DeploymentApprovalRequest.GITHUB_APPROVAL_WINDOW),
-            now,
-            StaleApprovalSweeper.EXPIRY_REASON,
-            DeploymentApprovalRequest.State.EXPIRED,
-            OPEN);
-
-    assertThat(archived).isEqualTo(2);
-    assertThat(stateOf(1)).isEqualTo("EXPIRED");
-    assertThat(stateOf(2)).isEqualTo("EXPIRED");
-    assertThat(stateOf(3)).isEqualTo("PENDING");
-    assertThat(stateOf(4)).isEqualTo("FAILED_AT_GITHUB");
-    assertThat(stateOf(5)).isEqualTo("APPROVED");
-    assertThat(stateOf(6)).isEqualTo("DECLINED");
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT failure_reason FROM deployment_approval_request "
-                    + "WHERE helios_deployment_id = 1",
-                String.class))
-        .isEqualTo(StaleApprovalSweeper.EXPIRY_REASON);
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT responded_at IS NOT NULL FROM deployment_approval_request "
-                    + "WHERE helios_deployment_id = 1",
                 Boolean.class))
         .isTrue();
   }
