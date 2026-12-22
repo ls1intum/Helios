@@ -1583,13 +1583,6 @@ export const PendingApprovalDtoSchema = {
       type: 'integer',
       format: 'int64',
     },
-    workflowRunId: {
-      type: 'integer',
-      format: 'int64',
-    },
-    workflowRunHtmlUrl: {
-      type: 'string',
-    },
     environmentId: {
       type: 'integer',
       format: 'int64',

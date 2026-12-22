@@ -525,8 +525,6 @@ export type ActivityHistoryDto = {
 export type PendingApprovalDto = {
   approvalRequestId?: number;
   deploymentId?: number;
-  workflowRunId?: number;
-  workflowRunHtmlUrl?: string;
   environmentId?: number;
   environmentName?: string;
   repositoryId?: number;

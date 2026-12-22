@@ -10,8 +10,6 @@ import java.time.OffsetDateTime;
 public record PendingApprovalDto(
     Long approvalRequestId,
     Long deploymentId,
-    Long workflowRunId,
-    String workflowRunHtmlUrl,
     Long environmentId,
     String environmentName,
     Long repositoryId,
@@ -26,8 +24,6 @@ public record PendingApprovalDto(
     return new PendingApprovalDto(
         request.getId(),
         deployment.getId(),
-        deployment.getWorkflowRunId(),
-        deployment.getWorkflowRunHtmlUrl(),
         deployment.getEnvironment().getId(),
         deployment.getEnvironment().getName(),
         deployment.getEnvironment().getRepository() != null
