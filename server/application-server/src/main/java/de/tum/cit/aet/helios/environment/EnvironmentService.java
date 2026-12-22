@@ -104,10 +104,28 @@ public class EnvironmentService {
         .flatMap(GitRepoSettings::getPlaybookDefault);
   }
 
-  /** Whether a Helios Runner agent serving the environment is online. */
+  /**
+   * Whether an enabled Helios Runner agent serving the environment is online; null when the
+   * project has no enabled Helios Runner at all.
+   */
   private Boolean agentOnline(Environment environment) {
+    return agentOnline(
+        environment,
+        environment.getRepository() != null
+            && projectHasRunner(environment.getRepository().getRepositoryId()));
+  }
+
+  private Boolean agentOnline(Environment environment, boolean projectHasRunner) {
+    if (!projectHasRunner) {
+      return null;
+    }
     return agentRepository.findByEnvironmentId(environment.getId()).stream()
-        .anyMatch(agent -> agentService.isOnline(agent.getLastSeenAt()));
+        .anyMatch(agent -> agent.isEnabled() && agentService.isOnline(agent.getLastSeenAt()));
+  }
+
+  /** Whether an enabled Helios Runner agent serves at least one environment of the project. */
+  private boolean projectHasRunner(Long repositoryId) {
+    return agentRepository.existsEnabledInRepository(repositoryId);
   }
 
   public Optional<Environment.Type> getEnvironmentTypeById(Long id) {
@@ -135,6 +153,7 @@ public class EnvironmentService {
       return List.of();
     }
     Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
+    boolean projectHasRunner = projectHasRunner(repositoryId);
     return environmentRepository.findByRepositoryRepositoryIdOrderByNameAsc(repositoryId).stream()
         .map(
             environment -> {
@@ -142,7 +161,7 @@ public class EnvironmentService {
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
                   environment, latest, environment.getLatestStatus(), estimate,
-                  agentOnline(environment), projectDefault);
+                  agentOnline(environment, projectHasRunner), projectDefault);
             })
         .collect(Collectors.toList());
   }
@@ -153,6 +172,7 @@ public class EnvironmentService {
       return List.of();
     }
     Optional<PlaybookLocation> projectDefault = projectDefaultPlaybook(repositoryId);
+    boolean projectHasRunner = projectHasRunner(repositoryId);
     return environmentRepository
         .findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(repositoryId)
         .stream()
@@ -162,7 +182,7 @@ public class EnvironmentService {
               DeploymentDurationEstimate estimate = computeEstimate(environment);
               return EnvironmentDto.fromEnvironment(
                   environment, latest, environment.getLatestStatus(), estimate,
-                  agentOnline(environment), projectDefault);
+                  agentOnline(environment, projectHasRunner), projectDefault);
             })
         .collect(Collectors.toList());
   }

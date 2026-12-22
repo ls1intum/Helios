@@ -27,7 +27,12 @@ export function isTerminalDeploymentState(state: EnvironmentDeployment['state'] 
   return !!state && TERMINAL_STATES.has(state);
 }
 
-/** The Helios Runner is known to be unreachable for this environment. */
+/** The project has a Helios Runner, but none serving this environment is reachable. */
 export function isAgentOffline(environment: Pick<EnvironmentDto, 'agentOnline'>): boolean {
   return environment.agentOnline === false;
+}
+
+/** The project has no enabled Helios Runner at all (the server leaves agentOnline empty). */
+export function hasNoHeliosRunner(environment: Pick<EnvironmentDto, 'agentOnline'>): boolean {
+  return typeof environment.agentOnline !== 'boolean';
 }

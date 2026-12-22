@@ -153,10 +153,10 @@ public class EnvironmentServiceTest {
 
     List<EnvironmentDto> result = environmentService.getAllEnvironments();
 
-    // No agent serves the environment, so the list reports it offline.
+    // The project has no enabled Helios Runner, so agentOnline stays empty.
     EnvironmentDto dto =
         EnvironmentDto.fromEnvironment(
-            environment, LatestDeploymentUnion.none(), Optional.empty(), null, false);
+            environment, LatestDeploymentUnion.none(), Optional.empty(), null, null);
 
     assertEquals(2, result.size());
     assertEquals(List.of(dto, dto), result);
@@ -168,10 +168,11 @@ public class EnvironmentServiceTest {
     RepositoryContext.setRepositoryId("1");
     when(environmentRepository.findByEnabledTrueAndRepositoryRepositoryIdOrderByNameAsc(1L))
         .thenReturn(List.of(environment, environment));
+    when(agentRepository.existsEnabledInRepository(1L)).thenReturn(true);
 
     List<EnvironmentDto> result = environmentService.getAllEnabledEnvironments();
 
-    // No agent serves the environment, so the list reports it offline.
+    // The project has a Helios Runner, but none serves the environment, so it is offline.
     EnvironmentDto dto =
         EnvironmentDto.fromEnvironment(
             environment, LatestDeploymentUnion.none(), Optional.empty(), null, false);

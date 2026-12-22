@@ -607,6 +607,25 @@ class AgentJobIT extends HeliosIntegrationTest {
         .andExpect(jsonPath("$[?(@.name=='env-no-agent')].agentOnline", contains(false)));
   }
 
+  @Test
+  void environmentDto_agentOnline_isNullWithoutAnEnabledRunnerInTheProject() throws Exception {
+    jdbc.update("UPDATE agent SET last_seen_at = ?", OffsetDateTime.now().minusSeconds(10));
+    jdbc.update("UPDATE agent SET enabled = false");
+    mockMvc
+        .perform(get("/api/environments").header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.name=='env-1')].agentOnline", contains(nullValue())))
+        .andExpect(jsonPath("$[?(@.name=='env-2')].agentOnline", contains(nullValue())));
+
+    // An enabled runner in the project makes the others count as offline, not as missing.
+    jdbc.update("UPDATE agent SET enabled = true WHERE name = 'runner-2'");
+    mockMvc
+        .perform(get("/api/environments").header(X_REPOSITORY_ID, String.valueOf(REPO)))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[?(@.name=='env-1')].agentOnline", contains(false)))
+        .andExpect(jsonPath("$[?(@.name=='env-2')].agentOnline", contains(true)));
+  }
+
   // ---- races, status and log edge cases ----
 
   @Test

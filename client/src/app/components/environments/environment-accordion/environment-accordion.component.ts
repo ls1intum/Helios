@@ -21,7 +21,7 @@ import { provideTablerIcons, TablerIconComponent } from 'angular-tabler-icons';
 import { IconExternalLink, IconGitPullRequest, IconHistory, IconTag } from 'angular-tabler-icons/icons';
 import { PermissionService } from '@app/core/services/permission.service';
 import { AgentLogComponent } from '../agent-log/agent-log.component';
-import { isAgentDeployment, isAgentOffline } from '../agent-deployment';
+import { hasNoHeliosRunner, isAgentDeployment, isAgentOffline } from '../agent-deployment';
 
 @Component({
   selector: 'app-environment-accordion',
@@ -76,6 +76,7 @@ export class EnvironmentAccordionComponent {
   private permissionService = inject(PermissionService);
 
   readonly agentOffline = computed(() => isAgentOffline(this.environment()));
+  readonly noHeliosRunner = computed(() => hasNoHeliosRunner(this.environment()));
   readonly latestDeploymentId = computed(() => this.environment().latestDeployment?.id);
   /** The log is only readable with write permission (the server enforces the same rule). */
   readonly showAgentLog = computed(() => isAgentDeployment(this.environment()) && this.permissionService.hasWritePermission());

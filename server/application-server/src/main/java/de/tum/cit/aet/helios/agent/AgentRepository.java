@@ -18,6 +18,12 @@ public interface AgentRepository extends JpaRepository<Agent, Long> {
   @Query("SELECT a FROM Agent a JOIN a.environments e WHERE e.id = :environmentId")
   List<Agent> findByEnvironmentId(@Param("environmentId") Long environmentId);
 
+  /** Whether an enabled agent serves at least one environment of the repository. */
+  @Query(
+      "SELECT COUNT(a) > 0 FROM Agent a JOIN a.environments e "
+          + "WHERE a.enabled = true AND e.repository.repositoryId = :repositoryId")
+  boolean existsEnabledInRepository(@Param("repositoryId") Long repositoryId);
+
   /** Ids of the environments served by the agent. */
   @Query("SELECT e.id FROM Agent a JOIN a.environments e WHERE a.id = :agentId")
   List<Long> findEnvironmentIds(@Param("agentId") Long agentId);

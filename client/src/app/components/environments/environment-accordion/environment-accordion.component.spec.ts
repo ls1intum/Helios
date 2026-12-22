@@ -213,6 +213,20 @@ describe('EnvironmentAccordionComponent', () => {
       expect(host().textContent?.includes('Agent offline')).toBe(shown);
     });
 
+    it.each([
+      [undefined, true],
+      [false, false],
+      [true, false],
+    ] as const)('should show the neutral "No Helios Runner" tag only when agentOnline is empty (%s)', async (agentOnline, shown) => {
+      await updateEnvironment({ agentOnline });
+      const tag = Array.from(host().querySelectorAll('p-tag')).find(item => item.textContent?.includes('No Helios Runner'));
+      expect(!!tag).toBe(shown);
+      if (tag) {
+        expect(tag.getAttribute('severity')).toBe('secondary');
+        expect(tag.getAttribute('ptooltip')).toContain('Setup Helios Runner');
+      }
+    });
+
     it('shows the live log for agent deployments to users with write permission', async () => {
       await updateEnvironment({ latestDeployment: agentDeployment });
       await vi.waitFor(() => expect(host().textContent).toContain('agent output line'));

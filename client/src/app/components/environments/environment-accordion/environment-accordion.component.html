@@ -26,6 +26,14 @@
               pTooltip="The Helios Runner on this environment is not connected. Deployments will wait until it reconnects."
               tooltipPosition="bottom"
             />
+          } @else if (noHeliosRunner()) {
+            <p-tag
+              severity="secondary"
+              value="No Helios Runner"
+              rounded="true"
+              pTooltip="This project has no Helios Runner yet. A project admin can set one up via Setup Helios Runner."
+              tooltipPosition="bottom"
+            />
           }
         </div>
 
