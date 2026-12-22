@@ -63,6 +63,7 @@ export type EnvironmentDeployment = {
   deployJobStartedAt?: string;
   workflowStartedAt?: string;
   type: 'GITHUB' | 'HELIOS';
+  agentDeployment: boolean;
   estimatedPreDeployDurationSeconds?: number;
   estimatedDeployDurationSeconds?: number;
   cancelRequested?: boolean;

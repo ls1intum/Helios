@@ -89,6 +89,7 @@ describe('DeploymentTimingService', () => {
     const deployment: EnvironmentDeployment = {
       id: 1,
       type: 'HELIOS',
+      agentDeployment: true,
       state: 'SUCCESS',
       timer: timer({ title: 'Backend title' }),
     };
@@ -100,6 +101,7 @@ describe('DeploymentTimingService', () => {
     const deployment: EnvironmentDeployment = {
       id: 1,
       type: 'HELIOS',
+      agentDeployment: true,
       state: 'QUEUED',
       estimatedPreDeployDurationSeconds: 120,
       estimatedDeployDurationSeconds: 240,

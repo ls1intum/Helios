@@ -1,6 +1,7 @@
 package de.tum.cit.aet.helios.deployment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -177,6 +178,38 @@ class LatestDeploymentUnionTest {
   @Test
   void githubDeploymentWithoutHeliosDeploymentHasNoCancelRequested() {
     assertNull(LatestDeploymentUnion.realDeployment(deployment(1L)).getCancelRequested());
+  }
+
+  @Test
+  void agentHeliosDeploymentIsMarkedAsAgentDeployment() {
+    HeliosDeployment heliosDeployment = heliosDeployment(null);
+    heliosDeployment.setId(7L);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.AGENT);
+
+    LatestDeploymentUnion union = LatestDeploymentUnion.heliosDeployment(heliosDeployment);
+
+    assertTrue(union.isAgentDeployment());
+    assertTrue(EnvironmentDto.EnvironmentDeployment.fromUnion(union, null).getAgentDeployment());
+  }
+
+  @Test
+  void historicalGitHubHeliosDeploymentIsNotMarkedAsAgentDeployment() {
+    HeliosDeployment heliosDeployment = heliosDeployment(null);
+    heliosDeployment.setId(7L);
+    heliosDeployment.setDeploymentMethod(Environment.DeploymentMethod.GITHUB);
+
+    LatestDeploymentUnion union = LatestDeploymentUnion.heliosDeployment(heliosDeployment);
+
+    assertFalse(union.isAgentDeployment());
+    assertFalse(EnvironmentDto.EnvironmentDeployment.fromUnion(union, null).getAgentDeployment());
+  }
+
+  @Test
+  void githubDeploymentIsNotMarkedAsAgentDeployment() {
+    assertFalse(LatestDeploymentUnion.realDeployment(deployment(1L)).isAgentDeployment());
+    assertFalse(
+        LatestDeploymentUnion.realDeployment(deployment(1L), heliosDeployment(1L))
+            .isAgentDeployment());
   }
 
   private Deployment deployment(Long id) {

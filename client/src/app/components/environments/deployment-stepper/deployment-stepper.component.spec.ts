@@ -49,6 +49,7 @@ describe('DeploymentStepperComponent', () => {
     state: 'IN_PROGRESS',
     createdAt: '2026-04-23T10:00:00Z',
     type: 'HELIOS',
+    agentDeployment: true,
     timer: deploymentTimer,
   });
 
@@ -119,6 +120,7 @@ describe('DeploymentStepperComponent', () => {
       id: 1,
       state: 'QUEUED',
       type: 'HELIOS',
+      agentDeployment: true,
     } satisfies EnvironmentDeployment);
     fixture.detectChanges();
     await fixture.whenStable();

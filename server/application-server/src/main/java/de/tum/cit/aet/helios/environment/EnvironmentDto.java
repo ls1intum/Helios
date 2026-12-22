@@ -106,6 +106,11 @@ public record EnvironmentDto(
     private final OffsetDateTime deployJobStartedAt;
     private final OffsetDateTime workflowStartedAt;
     @NonNull private final DeploymentType type;
+    /**
+     * True when a Helios Runner agent runs the deployment; false for GitHub deployments, including
+     * historical Helios deployments that dispatched a GitHub workflow.
+     */
+    @NonNull private final Boolean agentDeployment;
     private final Integer estimatedPreDeployDurationSeconds;
     private final Integer estimatedDeployDurationSeconds;
     /** True once a cancellation of a running Helios Runner deployment was requested. */
@@ -153,6 +158,7 @@ public record EnvironmentDto(
           union.getDeployJobStartedAt(),
           union.getWorkflowStartedAt(),
           union.getType(),
+          union.isAgentDeployment(),
           estimatedPreDeploy,
           estimatedDeploy,
           union.getCancelRequested(),

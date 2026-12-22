@@ -75,6 +75,7 @@ describe('EnvironmentActionsComponent', () => {
     id: 1,
     state,
     type: 'HELIOS',
+    agentDeployment: true,
     statusUpdatedAt: new Date().toISOString(),
     ...overrides,
   });
@@ -131,8 +132,9 @@ describe('EnvironmentActionsComponent', () => {
   });
 
   it.each([
-    ['dispatched to a GitHub workflow', { workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }],
-    ['ingested from GitHub', { type: 'GITHUB' }],
+    ['dispatched to a GitHub workflow', { agentDeployment: false, workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }],
+    ['ingested from GitHub', { type: 'GITHUB', agentDeployment: false }],
+    ['not marked as a Helios Runner deployment by the server', { agentDeployment: false }],
   ] as const)('should not offer cancel for a historical deployment %s', (_, historical) => {
     setEnvironment(deployment('IN_PROGRESS', historical));
 
@@ -176,7 +178,7 @@ describe('EnvironmentActionsComponent', () => {
     });
 
     it('should not mark a historical GitHub deployment as cancelling', () => {
-      setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true, workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }));
+      setEnvironment(deployment('IN_PROGRESS', { cancelRequested: true, agentDeployment: false, workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }));
       fixture.componentRef.setInput('cancelPending', true);
 
       expect(component.isCancelling()).toBe(false);
@@ -187,6 +189,7 @@ describe('EnvironmentActionsComponent', () => {
   it('does not block unlock for active pure GitHub deployments without a status update timestamp', () => {
     const activeGitHubDeployment = deployment('IN_PROGRESS', {
       type: 'GITHUB',
+      agentDeployment: false,
     });
     delete activeGitHubDeployment.statusUpdatedAt;
     setEnvironment(activeGitHubDeployment);
@@ -200,6 +203,7 @@ describe('EnvironmentActionsComponent', () => {
     setEnvironment(
       deployment('IN_PROGRESS', {
         type: 'GITHUB',
+        agentDeployment: false,
       })
     );
 
@@ -344,7 +348,7 @@ describe('EnvironmentActionsComponent', () => {
       });
 
       it('should not offer approving a waiting historical deployment on GitHub', async () => {
-        setEnvironment(deployment('WAITING', { workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }), { locked: false });
+        setEnvironment(deployment('WAITING', { agentDeployment: false, workflowRunHtmlUrl: 'https://github.com/ls1intum/Helios/actions/runs/1' }), { locked: false });
         await fixture.whenStable();
 
         expect((fixture.nativeElement as HTMLElement).querySelector('[ptooltip="Approve deployment on GitHub"]')).toBeNull();

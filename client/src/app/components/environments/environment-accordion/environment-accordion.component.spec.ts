@@ -165,7 +165,7 @@ describe('EnvironmentAccordionComponent', () => {
   });
 
   it('navigates from deployed branches and pull requests to their repository pages', async () => {
-    await updateEnvironment({ latestDeployment: { id: 1, type: 'HELIOS', state: 'SUCCESS', ref: 'feature/environment', pullRequestNumber: 12 } });
+    await updateEnvironment({ latestDeployment: { id: 1, type: 'HELIOS', agentDeployment: true, state: 'SUCCESS', ref: 'feature/environment', pullRequestNumber: 12 } });
     const router = TestBed.inject(Router);
     const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     const branchTag = Array.from(host().querySelectorAll('p-tag')).find(tag => tag.textContent?.trim() === 'feature/environment') as HTMLElement;
@@ -177,7 +177,7 @@ describe('EnvironmentAccordionComponent', () => {
   });
 
   it.each(['v1.2.3', '1.2.3', 'v10.0.1-rc1'])('renders the tag ref %s with a tag icon and without a branch link', async ref => {
-    await updateEnvironment({ latestDeployment: { id: 1, type: 'GITHUB', state: 'SUCCESS', ref } });
+    await updateEnvironment({ latestDeployment: { id: 1, type: 'GITHUB', agentDeployment: false, state: 'SUCCESS', ref } });
     const router = TestBed.inject(Router);
     const navigate = vi.spyOn(router, 'navigateByUrl').mockResolvedValue(true);
     const tag = Array.from(host().querySelectorAll('p-tag')).find(item => item.textContent?.trim() === ref) as HTMLElement;
@@ -187,13 +187,13 @@ describe('EnvironmentAccordionComponent', () => {
   });
 
   it('renders branch refs without a tag icon', async () => {
-    await updateEnvironment({ latestDeployment: { id: 1, type: 'HELIOS', state: 'SUCCESS', ref: 'release/next' } });
+    await updateEnvironment({ latestDeployment: { id: 1, type: 'HELIOS', agentDeployment: true, state: 'SUCCESS', ref: 'release/next' } });
     const tag = Array.from(host().querySelectorAll('p-tag')).find(item => item.textContent?.trim() === 'release/next') as HTMLElement;
     expect(tag.querySelector('i-tabler[name="tag"]')).toBeNull();
   });
 
   describe('Helios Runner', () => {
-    const agentDeployment = { id: 12, type: 'HELIOS' as const, state: 'IN_PROGRESS' as const, ref: 'main' };
+    const agentDeployment = { id: 12, type: 'HELIOS' as const, agentDeployment: true, state: 'IN_PROGRESS' as const, ref: 'main' };
 
     const originalConfig = client.getConfig();
 
@@ -226,7 +226,14 @@ describe('EnvironmentAccordionComponent', () => {
     });
 
     it('should render a historical GitHub-dispatched deployment without workflow jobs, GitHub run link or log', async () => {
-      const githubRun = { id: 13, type: 'HELIOS' as const, state: 'FAILURE' as const, ref: 'main', workflowRunHtmlUrl: 'https://github.com/ls1intum/repo/actions/runs/42' };
+      const githubRun = {
+        id: 13,
+        type: 'HELIOS' as const,
+        agentDeployment: false,
+        state: 'FAILURE' as const,
+        ref: 'main',
+        workflowRunHtmlUrl: 'https://github.com/ls1intum/repo/actions/runs/42',
+      };
       await updateEnvironment({ latestDeployment: githubRun });
       expect(host().querySelector('app-deployment-stepper')).toBeTruthy();
       expect(host().querySelector('app-workflow-jobs-status')).toBeNull();
@@ -235,7 +242,7 @@ describe('EnvironmentAccordionComponent', () => {
     });
 
     it('should render a historical deployment ingested from GitHub without a log', async () => {
-      await updateEnvironment({ latestDeployment: { id: 14, type: 'GITHUB', state: 'SUCCESS', ref: 'main' } });
+      await updateEnvironment({ latestDeployment: { id: 14, type: 'GITHUB', agentDeployment: false, state: 'SUCCESS', ref: 'main' } });
       expect(host().textContent).toContain('main');
       expect(host().querySelector('app-agent-log')).toBeNull();
     });

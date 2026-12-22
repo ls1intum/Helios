@@ -211,7 +211,7 @@ describe('EnvironmentListViewComponent', () => {
   describe('cancelDeployment', () => {
     const agentEnvironment = (overrides: Partial<EnvironmentDto> = {}) =>
       environment(5, 'agent-env', {
-        latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS' },
+        latestDeployment: { id: 42, type: 'HELIOS', agentDeployment: true, state: 'IN_PROGRESS' },
         ...overrides,
       });
 
@@ -235,7 +235,7 @@ describe('EnvironmentListViewComponent', () => {
       const add = vi.spyOn(TestBed.inject(MessageService), 'add');
       const mutate = confirmAndCapture(
         environment(6, 'gh-env', {
-          latestDeployment: { id: 1, type: 'HELIOS', state: 'IN_PROGRESS', workflowRunHtmlUrl: 'https://github.com/org/repo/actions/runs/777' },
+          latestDeployment: { id: 1, type: 'HELIOS', agentDeployment: false, state: 'IN_PROGRESS', workflowRunHtmlUrl: 'https://github.com/org/repo/actions/runs/777' },
         })
       );
       expect(mutate).not.toHaveBeenCalled();
@@ -253,7 +253,7 @@ describe('EnvironmentListViewComponent', () => {
             return new Promise<Response>(resolve => (resolveCancel = resolve));
           }
           // The refetch after a successful cancel: the server now reports the requested cancellation.
-          return json([agentEnvironment({ latestDeployment: { id: 42, type: 'HELIOS', state: 'IN_PROGRESS', cancelRequested: true } })]);
+          return json([agentEnvironment({ latestDeployment: { id: 42, type: 'HELIOS', agentDeployment: true, state: 'IN_PROGRESS', cancelRequested: true } })]);
         });
         client.setConfig({ baseUrl: 'http://localhost', fetch: fetchMock as unknown as typeof fetch });
         vi.spyOn(TestBed.inject(ConfirmationService), 'confirm').mockImplementation(options => {

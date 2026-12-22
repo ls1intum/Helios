@@ -1762,6 +1762,8 @@ components:
           enum:
           - GITHUB
           - HELIOS
+        agentDeployment:
+          type: boolean
         estimatedPreDeployDurationSeconds:
           type: integer
           format: int32
@@ -1773,6 +1775,7 @@ components:
         timer:
           $ref: "#/components/schemas/DeploymentTimerDto"
       required:
+      - agentDeployment
       - id
       - type
     EnvironmentDto:

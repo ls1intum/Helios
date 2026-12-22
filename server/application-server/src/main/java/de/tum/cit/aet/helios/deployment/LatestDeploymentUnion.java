@@ -328,6 +328,14 @@ public class LatestDeploymentUnion {
     }
   }
 
+  /**
+   * Whether a Helios Runner agent runs this deployment. GitHub deployments are not, and neither are
+   * historical Helios deployments that dispatched a GitHub workflow (deployment method GITHUB).
+   */
+  public boolean isAgentDeployment() {
+    return isHeliosDeployment() && heliosDeployment.isAgentDeployment();
+  }
+
   public static enum DeploymentType {
     GITHUB,
     HELIOS

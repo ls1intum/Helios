@@ -198,6 +198,9 @@ export const EnvironmentDeploymentSchema = {
       type: 'string',
       enum: ['GITHUB', 'HELIOS'],
     },
+    agentDeployment: {
+      type: 'boolean',
+    },
     estimatedPreDeployDurationSeconds: {
       type: 'integer',
       format: 'int32',
@@ -213,7 +216,7 @@ export const EnvironmentDeploymentSchema = {
       $ref: '#/components/schemas/DeploymentTimerDto',
     },
   },
-  required: ['id', 'type'],
+  required: ['agentDeployment', 'id', 'type'],
 } as const;
 
 export const EnvironmentDtoSchema = {

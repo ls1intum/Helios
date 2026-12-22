@@ -10,7 +10,7 @@ describe('EnvironmentDetailsComponent', () => {
   let fixture: ComponentFixture<EnvironmentDetailsComponent>;
   let queryClient: QueryClient;
   const environment: EnvironmentDto = { id: 7, name: 'staging', type: 'STAGING', locked: false, enabled: true };
-  const deployment = { id: 1, type: 'HELIOS' as const, state: 'SUCCESS' as const, sha: 'abcdef1234567890' };
+  const deployment = { id: 1, type: 'HELIOS' as const, agentDeployment: true, state: 'SUCCESS' as const, sha: 'abcdef1234567890' };
   const commitQueryKey = () => getCommitByRepositoryIdAndNameQueryKey({ path: { repoId: 0, sha: deployment.sha } });
 
   beforeEach(async () => {

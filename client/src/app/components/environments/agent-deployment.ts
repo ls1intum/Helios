@@ -13,12 +13,10 @@ const TERMINAL_STATES = new Set<DeploymentState>(['SUCCESS', 'ERROR', 'FAILURE',
 
 /**
  * Whether the latest deployment of the environment was run by the Helios Runner, so it has a log and can be cancelled by its
- * Helios deployment id. Every new deployment is; historical deployments of the retired GitHub method are not: they either come
- * from GitHub (type GITHUB) or carry the link of the GitHub workflow run Helios started.
+ * Helios deployment id. Every new deployment is; historical deployments of the retired GitHub method are not.
  */
 export function isAgentDeployment(environment: Pick<EnvironmentDto, 'latestDeployment'>): boolean {
-  const deployment = environment.latestDeployment;
-  return deployment?.type === 'HELIOS' && !deployment.workflowRunHtmlUrl;
+  return environment.latestDeployment?.agentDeployment === true;
 }
 
 export function isAgentCancellable(deployment: EnvironmentDeployment | undefined): boolean {
